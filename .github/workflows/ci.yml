@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    name: Client and Central CI
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
