@@ -1,0 +1,24 @@
+name: Build and Check
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore solution
+        run: dotnet restore ClassNex.sln
+      - name: Rebuild desktop and Central
+        run: dotnet build ClassNex.sln -c Debug -t:Rebuild --no-restore -warnaserror
