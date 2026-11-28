@@ -1,52 +1,69 @@
-# Build output
-bin/
-obj/
+# Public checkout: client, Central server, and their build and release inputs.
+/*
+!/.gitignore
+!/.github/
+!/ClassNex.sln
+!/LICENSE
+!/README.md
+!/RELEASE_NOTES.md
+!/src/
+!/third_party/
+!/tools/
+
+# Keep workflows and only the scripts used by the release workflow.
+/.github/*
+!/.github/workflows/
+/tools/*
+!/tools/make_files_json.py
+!/tools/verify_desktop_version.ps1
+!/tools/verify_portable.py
+
+# Explicit product projects; unrelated imports stay local.
+/src/*
+!/src/DesktopVersion.props
+!/src/ClassNex/
+!/src/ClassNex.AI/
+!/src/ClassNex.Central/
+!/src/ClassNex.Core/
+!/src/ClassNex.Launcher/
+!/src/ClassNex.Notification.Service/
+!/src/ClassNex.Plugin/
+!/src/ClassNex.WinUI/
+
+# Notices distributed with the desktop client.
+/third_party/*
+!/third_party/ClassIsland/
+/third_party/ClassIsland/*
+!/third_party/ClassIsland/FluentSystemIcons-LICENSE.txt
+!/third_party/ClassIsland/LGPL-3.0.txt
+!/third_party/ClassIsland/Lucide-Feather-LICENSE.txt
+!/third_party/ClassIsland/NOTICE.md
+
+# Never stage local inputs or generated output inside product projects.
 [Bb]in/
 [Oo]bj/
-
-# IDE / editor
+[Bb]uild/
+[Aa]rtifacts/
+[Dd]ata/
+[Tt]est[Rr]esults/
 .vs/
 .idea/
 .vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
 *.user
 *.suo
 *.userosscache
 *.sln.docstates
-
-# Rider
-.idea/
-
-# OS
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# 本地参考资料（ClassIsland 发布包已移到 E:\ci-app，不入库）
-ClassIsland_app_windows_x64_full_folder*/
-ClassIsland_app_windows_x64_full_folder*.zip
-
-# 运行时数据（便携 data 目录）
-data/
-_debug.log
-_ci_verify.log
-_verify.log
-
-# 发布产物
-build/
-
-artifacts/ui-review/*/
-artifacts/tray-review/*/
-
-_tmp_*.png
-_b*.log
-_build*.log
-_casdoor*
-_icons_paths*
-tools/frames/
-tools/frames2/
-tools/frames3/
-
-tools/*.png
-
-tools/_tmp*
-__pycache__/
+*.log
+*.exe
+*.dll
+*.pdb
+*.zip
+*.nupkg
+*.snupkg
+*.pfx
+*.p12
+.env
+.env.*
