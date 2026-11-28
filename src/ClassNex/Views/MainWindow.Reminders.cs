@@ -1,22 +1,102 @@
 using Avalonia;
 using Avalonia.Animation;
-using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using ClassNex.Core.Abstractions;
 using ClassNex.Services;
 using ClassNex.Styles;
+using System.Diagnostics;
+using System.Globalization;
 
 namespace ClassNex.Views;
 
 public partial class MainWindow
 {
-    private DispatcherTimer? _messageTimer;
-    private CancellationTokenSource? _turn;
-    private bool _onMessage;
+    private static readonly TimeSpan PageInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan RailInterval = TimeSpan.FromMilliseconds(50);
+    private readonly DispatcherTimer _progressTimer = new(DispatcherPriority.Render);
+    private long? _pageStartedAt;
+    private long _lastRailSample;
+    private INotificationOverlayProgress? _overlayProgress;
+    private readonly Transitions? _hoverTransitions, _railTransitions, _maskShadowTransitions;
+#if DEBUG
+    internal TimeSpan ReviewOverlayDuration { get; set; }
+#endif
+    private bool _overlayExiting;
+    private bool _staticSlides;
+    public static readonly StyledProperty<double> CountdownProgressValueProperty =
+        AvaloniaProperty.Register<MainWindow, double>(nameof(CountdownProgressValue), 1.0);
+
+    public double CountdownProgressValue
+    {
+        get => GetValue(CountdownProgressValueProperty);
+        set => SetValue(CountdownProgressValueProperty, value);
+    }
+
+    private const double NotificationHeight = 40;
+
+    private void ApplyMotionPreference()
+    {
+        if (_closed) return;
+        var animate = DesktopMotion.IsEnabled;
+        HoverHost.Transitions = animate && !_readingOverflow ? _hoverTransitions : null;
+        OverlayTimeProgressBar.Transitions = animate ? _railTransitions : null;
+        NotificationMaskShadow.Transitions = animate ? _maskShadowTransitions : null;
+    }
+
+    private void OnMotionPreferenceChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        if (_closed) return;
+        ApplyMotionPreference();
+        if (DesktopMotion.IsEnabled) return;
+        ClearMaskAnimationClasses();
+        NotificationMaskContent.Opacity = 1;
+        if (NotificationMaskContent.RenderTransform is TransformGroup { Children: [ScaleTransform titleScale] })
+            titleScale.ScaleX = titleScale.ScaleY = 1;
+        NotificationMaskShadow.Opacity = 0;
+        if (!_showingNotification)
+        {
+            NotificationMaskBg.Settle(false);
+            return;
+        }
+        if (_overlayExiting)
+        {
+            ResetNotification();
+            return;
+        }
+        CardContent.Classes.Remove("reminder-fade");
+        IslandBackground.Classes.Remove("reminder-resize");
+        SetStaticSlides(true);
+        if (!NotificationMask.IsVisible) return;
+        if (NotificationOverlay.IsVisible) ResetPage(NotificationMask, false);
+        NotificationMaskBg.Settle(!NotificationOverlay.IsVisible);
+    });
+
+    private void ClearMaskAnimationClasses()
+    {
+        NotificationMaskContent.Classes.Remove("entering");
+        NotificationMaskContent.Classes.Remove("revealing");
+        NotificationMaskShadow.Classes.Remove("entering");
+        NotificationMaskShadow.Classes.Remove("revealing");
+    }
+
+    private void SetStaticSlides(bool stationary)
+    {
+        if (_staticSlides == stationary) return;
+        var theme = stationary ? (ControlTheme)NotificationSlides.FindResource("StationaryReminderSlide")! : NotificationSlides.ItemContainerTheme;
+        foreach (var item in NotificationSlides.Items.OfType<ListBoxItem>()) item.Theme = theme;
+        _staticSlides = stationary;
+    }
+
+    private static readonly FontFamily NotificationLucide = new("avares://ClassNex/Assets/NotificationFonts/#lucide");
+    private static readonly FontFamily NotificationFluent = new("avares://ClassNex/Assets/NotificationFonts/#FluentSystemIcons-Resizable");
+    private static readonly FontFamily ApplicationLucide = new("avares://ClassNex/Assets/Fonts/#lucide");
     private int _presentation;
+    private bool _hasCoursePage;
+    private PixelPoint? _lastNotificationCenter;
+    internal IBrush? ClassroomNotificationAccent => NotificationMaskBg.Fill;
 
     public PixelRect? GetIslandScreenRect()
     {
@@ -26,178 +106,245 @@ public partial class MainWindow
         return new(start, new PixelSize(Math.Max(1, end.X - start.X), Math.Max(1, end.Y - start.Y)));
     }
 
-    public PixelPoint? GetIslandCenterOnScreen() => !IslandBackground.IsLoaded ? null :
-        IslandBackground.PointToScreen(new Point(IslandBackground.Bounds.Width / 2, IslandBackground.Bounds.Height / 2));
+    public PixelPoint? GetIslandCenterOnScreen()
+    {
+        if (!IslandBackground.IsLoaded || IslandBackground.Bounds.Width <= 0 || IslandBackground.Bounds.Height <= 0) return _lastNotificationCenter;
+        return _lastNotificationCenter = IslandBackground.PointToScreen(new Point(IslandBackground.Bounds.Width / 2, IslandBackground.Bounds.Height / 2));
+    }
+
+    private static FontFamily IconFont(string glyph) => glyph switch
+    {
+        "\uED34" => NotificationFluent,
+        "\uE0FF" or "\uE54F" or "\uE250" or "\uE224" => NotificationLucide,
+        _ => ApplicationLucide
+    };
 
     public void ShowNotificationMask(string text, string leftGlyph = "\uE0FF", string rightGlyph = "\uE54F", TimeSpan lifetime = default)
     {
         if (!CanPresentReminder) return;
         FinishIslandDrag(false);
         ++_presentation;
-        StopNotificationOverlayMessageTicker();
-        CancelTurn();
-        ResetPage(NotificationOverlayMessagePage, false);
-        ResetPage(NotificationOverlayCoursePage, true);
+        StopClassroomReturn();
+        StopOverlayProgress();
+        _overlayExiting = _hasCoursePage = false;
+        CardContent.Classes.Set("reminder-fade", DesktopMotion.IsEnabled);
+        SetStaticSlides(!DesktopMotion.IsEnabled);
+        MaskTitleViewport.Offset = NotificationBodyViewport.Offset = default;
+        ClearMaskAnimationClasses();
+        NotificationSlides.SelectedIndex = 0;
         ResetPage(NotificationOverlay, false);
+        CountdownProgressValue = 1.0;
         ResetPage(NotificationMask, true);
-        _onMessage = false;
         _showingNotification = true;
-        SetIslandWidth(462);
-        LinePanel.Height = IslandBackground.Height = CiPalette.IslandHeight;
-        CardContent.Opacity = 0;
-        NotificationMaskText.MaxWidth = Math.Max(1, IslandBackground.Width - 92);
+        CardContent.Opacity = 1;
         NotificationMaskText.Text = text;
-        NotificationMaskLeftIcon.Text = leftGlyph;
-        NotificationMaskRightIcon.Text = rightGlyph;
-        NotificationMaskContent.Opacity = 1;
-        NotificationMaskBg.IsOpened = true;
-        NotificationTrackFill.Background = CiPalette.OnAccentBrush();
-        if (lifetime > TimeSpan.Zero) StartNotificationTrack(lifetime);
-        else NotificationTrack.IsVisible = false;
+        NotificationMaskLeftIcon.FontFamily = IconFont(leftGlyph);
+        NotificationMaskRightIcon.FontFamily = IconFont(rightGlyph);
+        NotificationMaskLeftIcon.Glyph = leftGlyph;
+        NotificationMaskRightIcon.Glyph = rightGlyph;
+        var breakMask = rightGlyph == "\uE250";
+        NotificationMaskIcons.Margin = breakMask ? new Thickness(16, 0) : default;
+        NotificationMaskLeftIcon.Margin = NotificationMaskRightIcon.Margin = breakMask ? default : new Thickness(0, -1.5, 0, -1.5);
+        NotificationMaskLeftIcon.FontWeight = NotificationMaskRightIcon.FontWeight = breakMask ? FontWeight.Medium : FontWeight.Normal;
+        ApplyNotificationBackdrop(true);
+        ArrangeNotification();
+        if (DesktopMotion.IsEnabled)
+        {
+            NotificationMaskContent.Classes.Add("entering");
+            NotificationMaskShadow.Classes.Add("entering");
+            if (NotificationMaskBg.IsOpened) NotificationMaskBg.Open(); else NotificationMaskBg.IsOpened = true;
+        }
+        else NotificationMaskBg.Settle(true);
     }
 
     public void ShowNotificationOverlay(string left, string subject, string teacher, string time, string prefix = "下节课",
-        string message = "", bool verticalPageTurn = false, TimeSpan trackDuration = default)
-    {
-        if (!CanPresentReminder || !_showingNotification) return;
-        StopNotificationOverlayMessageTicker();
-        _onMessage = false;
-        NotificationOverlayLeft.Text = left;
-        NotificationOverlaySubject.Text = subject;
-        NotificationOverlayTeacher.Text = teacher;
-        NotificationOverlayTeacher.IsVisible = !string.IsNullOrWhiteSpace(teacher);
-        NotificationOverlayTime.Text = time;
-        NotificationOverlayPrefix.Text = prefix;
-        NotificationOverlayPrefix.IsVisible = !string.IsNullOrWhiteSpace(prefix);
-        NotificationOverlayMessagePage.Text = message;
-        ResetPage(NotificationOverlayMessagePage, false);
-        ResetPage(NotificationOverlayCoursePage, true);
-        NotificationTrackFill.Background = CiPalette.SakuraAccentBrush();
-        if (!NotificationTrack.IsVisible && trackDuration > TimeSpan.Zero) StartNotificationTrack(trackDuration);
-        _ = TurnPageAsync(NotificationMask, NotificationOverlay, verticalPageTurn);
-        if (string.IsNullOrWhiteSpace(message)) return;
-        _messageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-        _messageTimer.Tick += AdvanceMessage;
-        _messageTimer.Start();
-    }
+        string message = "", bool verticalPageTurn = false, TimeSpan trackDuration = default) =>
+        ShowNotificationOverlay(new(left, subject, teacher, time, prefix, message, verticalPageTurn), null,
+            trackDuration > TimeSpan.Zero ? new NotificationOverlayPlayback(trackDuration) : null);
 
-    private void AdvanceMessage(object? sender, EventArgs e)
+    internal void ShowNotificationOverlay(NotificationOverlay detail, int? seconds, INotificationOverlayProgress? progress)
     {
-        if (!_showingNotification || !CanPresentReminder || _turn is not null) return;
-        var from = _onMessage ? (Control)NotificationOverlayMessagePage : NotificationOverlayCoursePage;
-        var to = _onMessage ? (Control)NotificationOverlayCoursePage : NotificationOverlayMessagePage;
-        _onMessage = !_onMessage;
-        _ = TurnPageAsync(from, to, true);
-    }
-
-    private async Task TurnPageAsync(Control from, Control to, bool vertical)
-    {
-        CancelTurn();
-        using var turn = new CancellationTokenSource();
-        _turn = turn;
-        try
+        if (!CanPresentReminder || !_showingNotification || _overlayExiting) return;
+        StopOverlayProgress();
+        NotificationOverlayLeft.IsVisible = seconds.HasValue;
+        NotificationBreakCaption.IsVisible = !seconds.HasValue && detail.Break.HasValue;
+        NotificationPlainCaption.IsVisible = !seconds.HasValue && !detail.Break.HasValue;
+        if (seconds is { } count) NotificationSeconds.Text = count.ToString(CultureInfo.CurrentCulture);
+        else if (detail.Break is { } pause)
         {
-            to.IsVisible = true;
-            from.IsVisible = true;
-            from.Opacity = 1;
-            to.Opacity = 0;
-            from.RenderTransform = new TransformGroup { Children = { new ScaleTransform(), new TranslateTransform() } };
-            to.RenderTransform = new TransformGroup { Children = { new ScaleTransform(), new TranslateTransform() } };
-            await Task.WhenAll(Motion(true).RunAsync(from, turn.Token), Motion(false).RunAsync(to, turn.Token));
-            if (turn.IsCancellationRequested) return;
-            ResetPage(from, false);
-            ResetPage(to, true);
-            if (from == NotificationMask) NotificationMaskBg.IsOpened = false;
+            NotificationBreakName.Text = pause.Name;
+            NotificationBreakDuration.Text = pause.Duration;
         }
-        catch (OperationCanceledException) when (turn.IsCancellationRequested) { }
-        finally { if (ReferenceEquals(_turn, turn)) _turn = null; }
-
-        Animation Motion(bool outgoing)
+        else NotificationPlainCaption.Text = detail.Caption;
+        NotificationOverlaySubject.Text = detail.Subject;
+        NotificationOverlayTeacher.Text = detail.Teacher;
+        NotificationOverlayTeacher.IsVisible = !string.IsNullOrWhiteSpace(detail.Teacher);
+        NotificationOverlayTime.Text = detail.Time.Replace('–', '-');
+        NotificationOverlayPrefix.Text = detail.Prefix == "下节课是" ? "下节课是：" : detail.Prefix;
+        NotificationOverlayMessagePage.Text = NotificationSimpleMessage.Text = detail.Message;
+        _hasCoursePage = seconds.HasValue || detail.Break.HasValue || !string.IsNullOrEmpty(detail.Caption) ||
+                         !string.IsNullOrEmpty(detail.Subject) || !string.IsNullOrEmpty(detail.Time) || !string.IsNullOrEmpty(detail.Teacher);
+        NotificationCourseProvider.IsVisible = _hasCoursePage;
+        NotificationSimpleProvider.IsVisible = !_hasCoursePage;
+        NotificationSlides.SelectedIndex = 0;
+        CardContent.Opacity = 0;
+        ResetPage(NotificationOverlay, true);
+        ArrangeNotification();
+        _overlayProgress = progress;
+        ProgressContainer.IsVisible = progress is not null;
+        if (progress is not null)
         {
-            var shift = vertical ? TranslateTransform.YProperty : TranslateTransform.XProperty;
-            var scale = vertical ? ScaleTransform.ScaleYProperty : ScaleTransform.ScaleXProperty;
-            var offset = vertical ? 25d : 20d;
-            return new Animation
-            {
-                Duration = TimeSpan.FromMilliseconds(200), Easing = new CubicEaseOut(),
-                Children =
-                {
-                    new KeyFrame { Cue = new Cue(0), Setters = { new Setter(OpacityProperty, outgoing ? 1d : 0d), new Setter(shift, outgoing ? 0d : offset), new Setter(scale, outgoing ? 1d : 0.88d) } },
-                    new KeyFrame { Cue = new Cue(1), Setters = { new Setter(OpacityProperty, outgoing ? 0d : 1d), new Setter(shift, outgoing ? -offset : 0d), new Setter(scale, outgoing ? 0.88d : 1d) } }
-                }
-            };
+            _lastRailSample = Stopwatch.GetTimestamp();
+            CountdownProgressValue = progress.LeftProgress;
+        }
+        if (_hasCoursePage && detail.Vertical && !string.IsNullOrWhiteSpace(detail.Message))
+            _pageStartedAt = Stopwatch.GetTimestamp();
+        if (progress is not null || _pageStartedAt.HasValue)
+        {
+            _progressTimer.Interval = progress is not null ? RailInterval : PageInterval;
+            _progressTimer.Start();
+        }
+        _ = RetreatMaskAsync(_presentation, finish: false);
+    }
+
+    private void ApplyNotificationBackdrop(bool active)
+    {
+        UpdateClassroomSurface();
+        IslandSheen.IsVisible = !active;
+        var reminderRadius = new CornerRadius(ClassroomReminderRadius);
+        NotificationMask.CornerRadius = NotificationMaskShadow.CornerRadius = NotificationOverlay.CornerRadius = reminderRadius;
+        IslandBackground.CornerRadius = active ? reminderRadius : new CornerRadius(ClassroomCornerRadius);
+        IslandBackground.BorderThickness = active ? new Thickness(1) : default;
+        IslandBackground.BoxShadow = active ? BoxShadows.Parse("0 4 8 2 #48000000") : CiPalette.IslandShadow();
+        IslandBackground.Background = active && this.TryFindResource("SolidBackgroundFillColorSecondaryBrush", ActualThemeVariant, out var fill) && fill is IBrush brush
+            ? brush : CiPalette.IslandSurfaceBrush();
+        IslandBackground.BorderBrush = active && this.TryFindResource("ControlElevationBorderBrush", ActualThemeVariant, out var border) ? border as IBrush : null;
+    }
+
+    private async Task RetreatMaskAsync(int presentation, bool finish)
+    {
+        NotificationMaskContent.Classes.Remove("entering");
+        NotificationMaskShadow.Classes.Remove("entering");
+        if (DesktopMotion.IsEnabled)
+        {
+            NotificationMaskBg.IsOpened = false;
+            NotificationMaskContent.Classes.Add("revealing");
+            NotificationMaskShadow.Classes.Add("revealing");
+            await NotificationMaskBg.TransitionCompleted;
+        }
+        else NotificationMaskBg.Settle(false);
+        if (presentation != _presentation) return;
+        if (finish) ReturnToClassroom();
+        else
+        {
+            ResetPage(NotificationMask, false);
+            if (_shrinkAfterMask && !_overlayExiting) ArrangeNotification();
+            else RefreshReminderInput();
         }
     }
 
     private static void ResetPage(Control view, bool visible)
     {
         view.IsVisible = visible;
-        view.RenderTransform = null;
         view.Opacity = visible ? 1 : 0;
     }
 
-    private void CancelTurn()
+    private void SampleOverlayProgress(object? sender, EventArgs args)
     {
-        var old = _turn;
-        _turn = null;
-        old?.Cancel();
+        if (_overlayProgress is { } progress)
+        {
+            var now = Stopwatch.GetTimestamp();
+            var transitions = OverlayTimeProgressBar.Transitions;
+            var catchUp = transitions is not null && Stopwatch.GetElapsedTime(_lastRailSample, now) > RailInterval * 4;
+            if (catchUp) OverlayTimeProgressBar.Transitions = null;
+            CountdownProgressValue = progress.LeftProgress;
+            if (catchUp) OverlayTimeProgressBar.Transitions = transitions;
+            _lastRailSample = now;
+        }
+        if (_pageStartedAt is not { } start) return;
+        var page = (int)((Stopwatch.GetElapsedTime(start).Ticks / PageInterval.Ticks) % 2);
+        if (NotificationSlides.SelectedIndex == page) return;
+        SetStaticSlides(!DesktopMotion.IsEnabled);
+        NotificationSlides.SelectedIndex = page;
+        NotificationBodyViewport.Offset = default;
+        if (_oversizeSlidePair) ArrangeNotification();
     }
 
-    private void StopNotificationOverlayMessageTicker()
+    private void StopOverlayProgress()
     {
-        if (_messageTimer is not { } timer) return;
-        timer.Stop();
-        timer.Tick -= AdvanceMessage;
-        _messageTimer = null;
-    }
-
-    private void StartNotificationTrack(TimeSpan duration)
-    {
-        var width = Math.Max(1, IslandBackground.Width - 2 * IslandContentMargin);
-        NotificationTrack.Width = NotificationTrackFill.Width = width;
-        NotificationTrack.IsVisible = true;
-        if (ElementComposition.GetElementVisual(NotificationTrackFill) is not { } visual) return;
-        visual.StopAnimation(nameof(visual.Scale));
-        visual.CenterPoint = new Vector3D(0, 0, 0);
-        visual.Scale = new Vector3D(1, 1, 1);
-        var anim = visual.Compositor.CreateVector3DKeyFrameAnimation();
-        anim.InsertKeyFrame(0f, new Vector3D(1, 1, 1));
-        anim.InsertKeyFrame(1f, new Vector3D(0, 1, 1), new LinearEasing());
-        anim.Duration = duration;
-        visual.StartAnimation(nameof(visual.Scale), anim);
+        _progressTimer.Stop();
+        _overlayProgress = null;
+        _pageStartedAt = null;
     }
 
     public void UpdateNotificationOverlayCountdown(string text)
     {
-        if (_showingNotification && NotificationOverlay.IsVisible) NotificationOverlayLeft.Text = text;
+        if (!_showingNotification || !NotificationOverlay.IsVisible) return;
+        NotificationOverlayLeft.IsVisible = NotificationBreakCaption.IsVisible = false;
+        NotificationPlainCaption.IsVisible = true;
+        NotificationPlainCaption.Text = text;
+        if (!_overlayExiting) ArrangeNotification();
+    }
+
+    internal void UpdateNotificationOverlayCountdown(int seconds)
+    {
+        if (!_showingNotification || !NotificationOverlay.IsVisible || !NotificationOverlayLeft.IsVisible) return;
+        var value = seconds.ToString(CultureInfo.CurrentCulture);
+        var previous = NotificationSeconds.Text;
+        if (value == previous) return;
+        NotificationSeconds.Text = value;
+        if (value.Length != previous?.Length && !_overlayExiting) ArrangeNotification();
     }
 
     public void HideNotificationMask()
     {
-        if (_showingNotification) ResetNotification();
+        if (!_showingNotification) return;
+        if (!CanPresentReminder || !DesktopMotion.IsEnabled)
+        {
+            ResetNotification();
+            return;
+        }
+        if (_overlayExiting) return;
+        if (_overlayProgress is { } progress) CountdownProgressValue = progress.LeftProgress;
+        StopOverlayProgress();
+        _overlayExiting = true;
+        RefreshReminderInput();
+        BeginClassroomReturn();
+        if (!NotificationOverlay.IsVisible)
+        {
+            _ = RetreatMaskAsync(_presentation, finish: true);
+            return;
+        }
+        _ = FadeDetailToClassroomAsync(_presentation);
     }
 
     private void ResetNotification()
     {
         ++_presentation;
-        StopNotificationOverlayMessageTicker();
-        CancelTurn();
-        NotificationMaskBg.IsOpened = false;
-        ResetPage(NotificationMask, false);
-        ResetPage(NotificationOverlay, false);
-        NotificationTrack.IsVisible = false;
-        if (ElementComposition.GetElementVisual(NotificationTrackFill) is { } visual) visual.StopAnimation(nameof(visual.Scale));
+        StopClassroomReturn();
+        StopOverlayProgress();
+        ClearNotificationPages();
         _showingNotification = false;
-        LinePanel.Height = double.NaN;
+        ApplyNotificationBackdrop(false);
+        CardContent.Classes.Remove("reminder-fade");
         if (_nexPanelActive) return;
         CardContent.Opacity = 1;
-        IslandBackground.Height = Math.Max(CiPalette.IslandHeight, CardContent.DesiredSize.Height);
-        SetIslandWidth(CardContent.Bounds.Width > 0 ? CardContent.Bounds.Width + 2 * IslandContentMargin : _normalWidth);
+        SetClassroomReturnSize(animate: false);
+    }
+
+    private void ClearNotificationPages()
+    {
+        ClearMaskAnimationClasses();
+        NotificationMaskBg.Settle(false);
+        ResetPage(NotificationMask, false);
+        ResetPage(NotificationOverlay, false);
+        _hasCoursePage = _shrinkAfterMask = _oversizeSlidePair = false;
+        RefreshReminderInput();
     }
 
     public void WarmNotificationMask()
     {
-        if (_showingNotification || !IsVisible) return;
+        if (_showingNotification || !IsVisible || !DesktopMotion.IsEnabled) return;
         var generation = _presentation;
         NotificationMaskBg.IsOpened = true;
         DispatcherTimer.RunOnce(() =>

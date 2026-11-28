@@ -1,6 +1,4 @@
 using Avalonia;
-using Avalonia.Animation;
-using Avalonia.Animation.Easings;
 using Avalonia.Styling;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -23,6 +21,14 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _hoverTimer;
     private readonly List<WidgetBase> _widgets = new();
+    private readonly Dictionary<int, StackPanel> _layoutRows = [];
+    private readonly Dictionary<int, (double Others, int Schedules)> _rowSizes = [];
+    private readonly Dictionary<WidgetConfig, int> _renderedRows = [];
+    private TemporaryTimeItem[]? _baseWidgetPeriods;
+    private TodaySummary? _widgetPeriodDay;
+    private WidgetClassroomPeriod _widgetPeriod;
+    private TimeSpan _widgetPeriodStart;
+    private bool _hasWidgetFilters, _widgetRulesDirty = true, _hasClassroomContent = true;
 
     private IntPtr _hwnd;
     private static readonly IntPtr HwndTopmost = new(-1);
@@ -45,7 +51,7 @@ public partial class MainWindow : Window
     private volatile bool _closed;
     private bool _showingNotification;
     private double _normalWidth;
-    private (int X, int Y)? _lastHoverPoint;
+    private PixelPoint? _lastHoverPoint;
     private int _refreshPosted;
 
 #if DEBUG
@@ -55,10 +61,20 @@ public partial class MainWindow : Window
 #endif
 
     private const double IslandContentMargin = 16;
+    private static double EffectiveCornerRadius(double fallback) => AppServices.Settings.OverlayCornerRadius is { } value && double.IsFinite(value) ? Math.Clamp(value, 0, 256) : fallback;
+    private static double ClassroomCornerRadius => EffectiveCornerRadius(CiPalette.IslandCornerRadius);
+    private static double ClassroomReminderRadius => EffectiveCornerRadius(CiPalette.CardCornerRadius);
 
     public MainWindow()
     {
         InitializeComponent();
+        _hoverTransitions = HoverHost.Transitions;
+        _railTransitions = OverlayTimeProgressBar.Transitions;
+        _maskShadowTransitions = NotificationMaskShadow.Transitions;
+        DesktopMotion.Changed += OnMotionPreferenceChanged;
+        ApplyMotionPreference();
+        ClassroomNotificationColors.Attach(OverlayTimeProgressBar, NotificationMask, NotificationMaskShadow);
+        _progressTimer.Tick += SampleOverlayProgress;
         WirePlacement();
 
         AppServices.SettingsChanged += ApplySettings;
@@ -86,7 +102,8 @@ public partial class MainWindow : Window
         {
             if (args.NewSize.Width <= 0) return;
             _normalWidth = args.NewSize.Width + IslandContentMargin * 2;
-            if (!_nexPanelActive && !_showingNotification)
+            if (_returnSizing) SetClassroomReturnSize(DesktopMotion.IsEnabled);
+            else if (!_nexPanelActive && !_showingNotification)
             {
                 SetIslandWidth(_normalWidth);
                 IslandBackground.Height = Math.Max(CiPalette.IslandHeight, args.NewSize.Height);
@@ -117,7 +134,9 @@ public partial class MainWindow : Window
 
     private void OnThemeChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
     {
-        if (!_closed) ReloadManagedSettings();
+        if (_closed) return;
+        EditBarHost.Children.Clear();
+        ReloadManagedSettings();
     });
 
     private void OnDisplayChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
@@ -129,17 +148,29 @@ public partial class MainWindow : Window
     {
         _lastHoverPoint = null;
         if (IsVisible && !_closed) _timer.Start(); else _timer.Stop();
-        if (IsVisible && !_closed && !_editMode && AppServices.Settings.HoverOpacity < 0.999) _hoverTimer.Start();
-        else { _hoverTimer.Stop(); HoverHost.Opacity = _hoverFadeTarget = 1; }
+        if (!_closed) ApplyClickThrough();
+        if (IsVisible && !_closed && LinePanel.IsHitTestVisible && FadesOnHover)
+            _hoverTimer.Start();
+        else
+        {
+            _hoverTimer.Stop();
+            SetHoverFadeTarget(1);
+        }
     }
 
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        MaskTitleViewport.ScrollChanged -= OnReminderScrollChanged;
+        NotificationBodyViewport.ScrollChanged -= OnReminderScrollChanged;
+        _readingOverflow = false;
         FinishIslandDrag(false);
         UpdateRunningState();
-        StopNotificationOverlayMessageTicker();
-        CancelTurn();
+        StopOverlayProgress();
+        _progressTimer.Tick -= SampleOverlayProgress;
+        ++_presentation;
+        StopClassroomReturn();
+        DesktopMotion.Changed -= OnMotionPreferenceChanged;
         AppServices.SettingsChanged -= ApplySettings;
         AppServices.Schedule.ProfileChanged -= OnDataChanged;
         AppServices.TimeLayout.Changed -= OnDataChanged;
@@ -156,7 +187,7 @@ public partial class MainWindow : Window
         if (_closed) return;
         if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(ApplySettings); return; }
         var s = AppServices.Settings;
-        if (s.IsClickThrough || _editMode) FinishIslandDrag(false);
+        if (!CanPlaceIsland) FinishIslandDrag(false);
         SynchronizeWidgetInstances();
 
         Topmost = s.Topmost;
@@ -173,29 +204,34 @@ public partial class MainWindow : Window
         IslandBackground.BoxShadow = CiPalette.IslandShadow();
         IslandSheen.Background = NexSheen.Background = CiPalette.IslandSheenBrush();
         NexPanel.Background = IslandBackground.Background;
-        IslandBackground.Opacity = _nexPanelActive ? 0 : Math.Clamp(s.BackgroundOpacity, 0.05, 1.0);
-        IslandBackground.CornerRadius = new CornerRadius(CiPalette.IslandCornerRadius);
-        NexPanel.CornerRadius = new CornerRadius(CiPalette.IslandCornerRadius);
-        NotificationMaskBg.Fill = CiPalette.SakuraAccentGradient();
-        NotificationTrackFill.Background = _showingNotification && !NotificationOverlay.IsVisible ? CiPalette.OnAccentBrush() : CiPalette.SakuraAccentBrush();
+        IslandBackground.Opacity = _nexPanelActive ? 0 : Math.Clamp(s.BackgroundOpacity, 0, 1);
+        var radius = ClassroomCornerRadius;
+        IslandBackground.CornerRadius = NexPanel.CornerRadius = new CornerRadius(radius);
+        IslandSheen.CornerRadius = NexSheen.CornerRadius = new CornerRadius(Math.Max(0, radius - 1));
+        NotificationMaskBg.Fill = CiPalette.AccentBrush();
 
         if (!_showingNotification && !_nexPanelActive && _normalWidth > 0) SetIslandWidth(_normalWidth);
 
         var vertical = s.Orientation == LayoutOrientation.Vertical;
-        WidgetHost.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
-        WidgetHost.Spacing = 0;
+        WidgetHost.Orientation = vertical || _layoutRows.Count > 0 ? Orientation.Vertical : Orientation.Horizontal;
+        WidgetHost.Spacing = _layoutRows.Count > 0 ? 4 : 0;
+        foreach (var row in _layoutRows.Values) row.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
         UpdateWidgetEdges(vertical);
         WidgetViewport.HorizontalScrollBarVisibility = vertical ? ScrollBarVisibility.Disabled : _editMode ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
-        WidgetViewport.VerticalScrollBarVisibility = !vertical ? ScrollBarVisibility.Disabled : _editMode ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
-        IslandBackground.Height = _showingNotification || _nexPanelActive ? CiPalette.IslandHeight : Math.Max(CiPalette.IslandHeight, CardContent.Bounds.Height);
+        WidgetViewport.VerticalScrollBarVisibility = !vertical && _layoutRows.Count == 0 ? ScrollBarVisibility.Disabled : _editMode ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
+        if (!_showingNotification) IslandBackground.Height = _nexPanelActive ? CiPalette.IslandHeight : Math.Max(CiPalette.IslandHeight, CardContent.DesiredSize.Height);
 
         EditBarHost.IsVisible = _editMode;
-        if (_editMode)
+        if (_editMode && EditBarHost.Children.Count == 0)
             BuildEditBar();
 
-        if (_showingNotification) SetIslandWidth(462);
+        if (_showingNotification)
+        {
+            ApplyNotificationBackdrop(!_returnSizing);
+            if (_returnSizing) SetClassroomReturnSize(DesktopMotion.IsEnabled);
+            else if (!_overlayExiting) ArrangeNotification();
+        }
 
-        ApplyClickThrough();
         UpdateRunningState();
         if (IsVisible) RefreshWidgets();
 
@@ -206,14 +242,29 @@ public partial class MainWindow : Window
     {
         WidgetHost.Children.Clear();
         _widgets.Clear();
+        _layoutRows.Clear();
+        _renderedRows.Clear();
 
-        foreach (var config in AppServices.Widgets.Widgets.Where(w => w.IsEnabled).OrderBy(w => w.Order))
+        var visible = WidgetConfig.InDisplayOrder(AppServices.Widgets.Widgets.Where(w => (_editMode || w.IsEnabled) && WidgetRegistry.Find(w.Type) != null)).ToList();
+        var multiple = visible.Count > 0 && visible[0].Row != visible[^1].Row;
+        var vertical = AppServices.Settings.Orientation == LayoutOrientation.Vertical;
+        WidgetHost.Orientation = multiple || vertical ? Orientation.Vertical : Orientation.Horizontal;
+        WidgetHost.Spacing = multiple ? 4 : 0;
+        StackPanel host = WidgetHost;
+        foreach (var config in visible)
         {
             var widget = WidgetFactory.Create(config);
             if (widget is null)
                 continue;
-
+            widget.ApplyPresentation();
+            if (multiple && !_layoutRows.TryGetValue(config.Row, out host!))
+            {
+                host = new StackPanel { Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+                _layoutRows.Add(config.Row, host);
+                WidgetHost.Children.Add(host);
+            }
             _widgets.Add(widget);
+            _renderedRows[config] = config.Row;
 
             if (_editMode)
             {
@@ -224,17 +275,17 @@ public partial class MainWindow : Window
                     VerticalAlignment = VerticalAlignment.Bottom,
                 };
                 item.Children.Add(BuildComponentToolbar(config));
-                item.Children.Add(widget.View);
-                WidgetHost.Children.Add(item);
+                item.Children.Add(widget.DisplayView);
+                host.Children.Add(item);
             }
             else
             {
-                WidgetHost.Children.Add(widget.View);
+                host.Children.Add(widget.DisplayView);
             }
         }
 
         if (_editMode)
-            WidgetHost.Children.Add(BuildAddComponentButton(compact: true));
+            host.Children.Add(BuildAddComponentButton(compact: true));
 
         if (_widgets.Count == 0 && !_editMode)
         {
@@ -256,38 +307,81 @@ public partial class MainWindow : Window
                 },
             });
         }
+        InvalidateWidgetVisibility();
         UpdateWidgetEdges(AppServices.Settings.Orientation == LayoutOrientation.Vertical);
     }
 
     private void SynchronizeWidgetInstances()
     {
         var i = 0;
-        foreach (var config in AppServices.Widgets.Widgets.Where(w => w.IsEnabled && WidgetRegistry.Find(w.Type) != null).OrderBy(w => w.Order))
+        foreach (var config in WidgetConfig.InDisplayOrder(AppServices.Widgets.Widgets.Where(w => (_editMode || w.IsEnabled) && WidgetRegistry.Find(w.Type) != null)))
         {
-            if (i >= _widgets.Count || !ReferenceEquals(_widgets[i].Config, config) || _widgets[i].Type != config.Type)
+            if (i >= _widgets.Count || !ReferenceEquals(_widgets[i].Config, config) || _widgets[i].Type != config.Type || _renderedRows.GetValueOrDefault(config) != config.Row)
             {
                 RebuildWidgets();
                 return;
             }
-            i++;
+            _widgets[i++].ApplyPresentation();
         }
         if (i != _widgets.Count) RebuildWidgets();
+        else InvalidateWidgetVisibility();
+    }
+
+    private void InvalidateWidgetVisibility()
+    {
+        _widgetRulesDirty = true;
+        _hasWidgetFilters = _widgets.Any(w => w.Config.DisplayWhen != WidgetDisplayWhen.Always);
+        _baseWidgetPeriods = null;
+    }
+
+    private bool UpdateClassroomVisibility(TodaySummary day, TimeSpan time)
+    {
+        var useFilters = _hasWidgetFilters && !_editMode;
+        if (!_widgetRulesDirty && (!useFilters || ReferenceEquals(_widgetPeriodDay, day) && time >= _widgetPeriodStart && time < _widgetPeriod.Until)) return false;
+        var previous = _widgetPeriod;
+        var force = _widgetRulesDirty;
+        _widgetRulesDirty = false;
+        if (useFilters)
+        {
+            _widgetPeriodDay = day;
+            _widgetPeriodStart = time;
+            _widgetPeriod = WidgetClassroomPeriod.At(day, time, _baseWidgetPeriods ??= TemporaryTimeItem.FromBase(AppServices.TimeLayout.Layout)
+                .Where(i => i.Kind is ClassTimeKind.Break or ClassTimeKind.Action && i.End > i.Start).ToArray());
+            if (!force && previous.Kind == _widgetPeriod.Kind && previous.NoLessonsToday == _widgetPeriod.NoLessonsToday) return false;
+        }
+        var changed = false;
+        foreach (var widget in _widgets) changed |= widget.SetClassroomVisibility(!useFilters || _widgetPeriod.Allows(widget.Config.DisplayWhen));
+        return changed;
     }
 
     private void UpdateWidgetEdges(bool vertical)
     {
+        foreach (var row in _layoutRows.Values) row.IsVisible = _editMode || row.Children.Any(c => c.IsVisible);
         WidgetBase? next = null;
         for (var i = _widgets.Count - 1; i >= 0; i--)
         {
             var widget = _widgets[i];
             if (!widget.View.IsVisible) continue;
+            if (next?.Config.Row != widget.Config.Row) next = null;
             if (widget is DateWidget date) date.HasFollowingItem = !vertical && next is not null and not DividerWidget;
             else if (widget is ClockWidget clock) clock.View.Margin = !vertical && next != null ? new Thickness(0, 0, 6, 0) : default;
             next = widget;
         }
+        _hasClassroomContent = next != null || _widgets.Count == 0;
+        UpdateClassroomSurface();
     }
 
-    private void RefreshWidgets() => RefreshWidgetsAt(DateTime.Now);
+    private void UpdateClassroomSurface()
+    {
+        var visible = _hasClassroomContent || _showingNotification || _editMode || _nexPanelActive || SkeletonHost.IsVisible;
+        if (visible == LinePanel.IsHitTestVisible) return;
+        LinePanel.Opacity = visible ? 1 : 0;
+        LinePanel.IsHitTestVisible = visible;
+        UpdateRunningState();
+        QueuePlacement();
+    }
+
+    private void RefreshWidgets() => RefreshWidgetsAt(AppServices.ClassroomNow);
 
     internal void RefreshWidgetsAt(DateTime now)
     {
@@ -296,14 +390,19 @@ public partial class MainWindow : Window
 
         var profile = AppServices.Schedule.Profile;
         var today = AppServices.Day.Read(now);
+        var visibilityChanged = UpdateClassroomVisibility(today, now.TimeOfDay);
         var vertical = AppServices.Settings.Orientation == LayoutOrientation.Vertical;
-        var otherWidth = 0d;
-        var schedules = 0;
+        var rowSizes = _layoutRows.Count > 0 ? _rowSizes : null;
+        rowSizes?.Clear();
+        (double Others, int Schedules) single = default;
         var needsCountdown = false;
         foreach (var widget in _widgets)
         {
-            if (widget is ScheduleWidget) schedules++;
-            else if (!vertical) otherWidth += Math.Max(widget.View.DesiredSize.Width, widget.View.Bounds.Width);
+            if (!widget.AllowedInClassroom) continue;
+            var size = rowSizes?.GetValueOrDefault(widget.Config.Row) ?? single;
+            if (widget is ScheduleWidget) size.Schedules++;
+            else if (!vertical && widget.View.IsVisible) size.Others += Math.Max(widget.DisplayView.DesiredSize.Width, widget.DisplayView.Bounds.Width);
+            if (rowSizes == null) single = size; else rowSizes[widget.Config.Row] = size;
             needsCountdown |= widget is CountdownWidget && widget.Config.CountdownTarget is null ||
                               widget is TextWidget && widget.Config.Text?.Contains("{countdown}", StringComparison.Ordinal) == true;
         }
@@ -315,15 +414,17 @@ public partial class MainWindow : Window
             Today = today,
             Now = now,
             CountdownText = needsCountdown ? AppServices.Time.GetCountdownText(today.Slots, now.TimeOfDay) : "",
-            ScheduleWidth = Math.Max(100, (AvailableIslandWidth - 2 * IslandContentMargin - otherWidth) / Math.Max(schedules, 1)),
+            ScheduleWidth = WidthFor(single),
         };
+        double WidthFor((double Others, int Schedules) size) => Math.Max(100, (AvailableIslandWidth - 2 * IslandContentMargin - size.Others) / Math.Max(size.Schedules, 1));
 
-        var visibilityChanged = false;
         foreach (var widget in _widgets)
         {
+            if (!widget.AllowedInClassroom) continue;
             try
             {
                 var previouslyVisible = widget.View.IsVisible;
+                if (rowSizes != null && widget is ScheduleWidget) ctx.ScheduleWidth = WidthFor(rowSizes[widget.Config.Row]);
                 widget.Refresh(ctx);
                 visibilityChanged |= previouslyVisible != widget.View.IsVisible;
             }
@@ -341,6 +442,7 @@ public partial class MainWindow : Window
         Dispatcher.UIThread.Post(() =>
         {
             Volatile.Write(ref _refreshPosted, 0);
+            InvalidateWidgetVisibility();
             if (!_closed && IsVisible) RefreshWidgets();
         });
     }
@@ -394,7 +496,6 @@ public partial class MainWindow : Window
     {
         base.OnOpened(e);
         _hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-        ApplyClickThrough();
         UpdateRunningState();
         QueuePlacement();
 
@@ -425,12 +526,15 @@ public partial class MainWindow : Window
         if (_nexPanelActive) return;
         _nexPanelActive = true;
         if (_showingNotification) ResetNotification();
+        UpdateClassroomSurface();
         UpdateReminderAvailability();
         IslandBackground.Opacity = 0;
         NexPanel.Background = IslandBackground.Background;
         NexPanel.IsVisible = true;
         NexPanel.Opacity = 1;
         CardContent.IsVisible = false;
+        FitIslandToActivePanel();
+        UpdateRunningState();
         if (AppServices.Settings.Topmost && _hwnd != IntPtr.Zero)
             SetWindowPos(_hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
     }
@@ -440,11 +544,32 @@ public partial class MainWindow : Window
         if (!_nexPanelActive) return;
         _nexPanelActive = false;
         NexPanel.IsVisible = false;
+        UpdateClassroomSurface();
         CardContent.IsVisible = true;
         CardContent.Opacity = 1;
-        IslandBackground.Opacity = Math.Clamp(AppServices.Settings.BackgroundOpacity, 0.05, 1.0);
-        SetIslandWidth(_normalWidth);
+        IslandBackground.Opacity = Math.Clamp(AppServices.Settings.BackgroundOpacity, 0, 1);
+        FitIslandToActivePanel();
         UpdateReminderAvailability();
+        UpdateRunningState();
+    }
+
+    private void FitIslandToActivePanel()
+    {
+        var panel = _nexPanelActive ? NexPanel : CardContent;
+        panel.UpdateLayout();
+        var bounds = panel.Bounds.Size;
+        var margins = panel.Margin.Left + panel.Margin.Right;
+        if (panel.IsArrangeValid && bounds.Width > 0 && bounds.Height > 0)
+        {
+            SetIslandWidth(bounds.Width + (_nexPanelActive ? 0 : margins));
+            IslandBackground.Height = Math.Max(CiPalette.IslandHeight, bounds.Height);
+        }
+        else
+        {
+            panel.Measure(new Size(AvailableIslandWidth, double.PositiveInfinity));
+            SetIslandWidth(panel.DesiredSize.Width - (_nexPanelActive ? margins : 0));
+            IslandBackground.Height = Math.Max(CiPalette.IslandHeight, Math.Ceiling(panel.DesiredSize.Height));
+        }
     }
 
     private void ShowSkeleton()    {
@@ -453,6 +578,7 @@ public partial class MainWindow : Window
         SkeletonBlock2.Background = brush;
         SkeletonHost.IsVisible = true;
         WidgetHost.IsVisible = false;
+        UpdateClassroomSurface();
     }
 
     private void HideSkeleton()
@@ -462,15 +588,18 @@ public partial class MainWindow : Window
 
         SkeletonHost.IsVisible = false;
         WidgetHost.IsVisible = true;
+        UpdateClassroomSurface();
     }
 
     private double _availableIslandWidth = 960;
     private double AvailableIslandWidth => _availableIslandWidth;
 
-    private void SetIslandWidth(double target)
+    private void SetIslandWidth(double target, bool reminder = false)
     {
         if (!double.IsFinite(target) || target <= 0) return;
-        IslandBackground.Width = Math.Min(AvailableIslandWidth, Math.Ceiling(target));
+        var width = Math.Min(AvailableIslandWidth, Math.Ceiling(target));
+        IslandBackground.Classes.Set("reminder-resize", reminder && IsVisible && IslandBackground.IsLoaded && double.IsFinite(IslandBackground.Width) && DesktopMotion.IsEnabled);
+        IslandBackground.Width = width;
         _lastHoverPoint = null;
         QueuePlacement();
     }
@@ -480,11 +609,17 @@ public partial class MainWindow : Window
         if (compositionVisual is null)
             return;
 
+        if (!DesktopMotion.IsEnabled)
+        {
+            compositionVisual.StopAnimation(nameof(compositionVisual.Opacity));
+            compositionVisual.Opacity = 1;
+            return;
+        }
         var compositor = compositionVisual.Compositor;
         var anim = compositor.CreateScalarKeyFrameAnimation();
         anim.InsertKeyFrame(0f, 0f);
-        anim.InsertKeyFrame(1f, 1f, Easing.Parse("0.25, 1, 0.5, 1"));
-        anim.Duration = TimeSpan.FromMilliseconds(250);
+        anim.InsertKeyFrame(1f, 1f, DesktopMotion.EnterEase);
+        anim.Duration = DesktopMotion.Enter;
         anim.Target = nameof(compositionVisual.Opacity);
         compositionVisual.StartAnimation(nameof(compositionVisual.Opacity), anim);
     }
@@ -494,51 +629,42 @@ public partial class MainWindow : Window
         if (_hwnd == IntPtr.Zero)
             _hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
 
-        WindowsOverlay.SetClickThrough(_hwnd, AppServices.Settings.IsClickThrough && !_editMode, keepNonActivating: true);
-
+        var through = PassesPointerThrough;
+        WindowsOverlay.SetClickThrough(_hwnd, through, keepNonActivating: true);
+        if (through)
+        {
+            if (_inputRegion != null && WindowsOverlay.SetInputRegion(_hwnd, null, 0, null, 0)) _inputRegion = null;
+        }
+        else if (IsVisible && GetIslandScreenRect() is { } bounds)
+            UpdateInputRegion(new PixelRect(bounds.Position - Position, bounds.Size));
         WindowsOverlay.SetToolWindow(_hwnd, true);
     }
 
     private void UpdateHoverFade()
     {
-        if (!IsVisible)
-        {
-            _hoverFadeTarget = 1.0;
-            HoverHost.Opacity = 1.0;
-            return;
-        }
+        if (WindowsOverlay.GetCursorPosition() is { } cursor) UpdateHoverFadeAt(cursor);
+    }
 
-        var cursor = WindowsOverlay.GetCursorPosition();
-        if (cursor is null || Bounds.Width <= 0 || Bounds.Height <= 0)
-            return;
-        if (_lastHoverPoint == cursor) return;
+    internal void UpdateHoverFadeAt(PixelPoint cursor)
+    {
+        if (!_hoverTimer.IsEnabled || _lastHoverPoint == cursor || IslandBackground.Bounds.Width <= 0 ||
+            IslandBackground.Bounds.Height <= 0 || GetIslandScreenRect() is not { } island) return;
         _lastHoverPoint = cursor;
-
-        var islandTopLeft = IslandBackground.PointToScreen(new Point(0, 0));
-        var islandBottomRight = IslandBackground.PointToScreen(
-            new Point(IslandBackground.Bounds.Width, IslandBackground.Bounds.Height));
-
-        var left = islandTopLeft.X;
-        var top = islandTopLeft.Y;
-        var right = islandBottomRight.X;
-        var bottom = islandBottomRight.Y;
 
 #if DEBUG
         if (VerifyLayout)
         {
-            _hoverDebugRect = $"{left},{top}..{right},{bottom}";
-            _hoverDebugCursor = $"{cursor.Value.X},{cursor.Value.Y}";
+            _hoverDebugRect = $"{island.X},{island.Y}..{island.Right},{island.Bottom}";
+            _hoverDebugCursor = $"{cursor.X},{cursor.Y}";
         }
 #endif
 
-        var hovered = cursor.Value.X >= left && cursor.Value.X <= right
-                      && cursor.Value.Y >= top && cursor.Value.Y <= bottom;
+        SetHoverFadeTarget(island.ContainsExclusive(cursor) ? ClassroomHoverOpacity : 1);
+    }
 
-        var target = hovered && !_editMode
-            ? Math.Clamp(AppServices.Settings.HoverOpacity, 0.0, 1.0)
-            : 1.0;
-
-        if (Math.Abs(_hoverFadeTarget - target) > 0.001)
+    private void SetHoverFadeTarget(double target)
+    {
+        if (_hoverFadeTarget != target)
         {
             _hoverFadeTarget = target;
             HoverHost.Opacity = target;

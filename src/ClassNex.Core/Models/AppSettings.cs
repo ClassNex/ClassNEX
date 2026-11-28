@@ -40,6 +40,9 @@ public sealed class AppSettings : IJsonOnDeserializing, IJsonOnDeserialized
     /// <summary>浮窗可见区域顶部的屏幕像素坐标，支持副屏的负坐标。</summary>
     public double MainWindowTop { get; set; } = 80;
 
+    /// <summary>从 ClassIsland 导入的屏幕停靠方式。手动挪动后改用本地绝对坐标。</summary>
+    public ImportedDockPosition? ImportedDock { get; set; }
+
     /// <summary>桌面浮窗背景的不透明度，0 为全透明，1 为不透明。</summary>
     public double BackgroundOpacity { get; set; } = 0.5;
 
@@ -84,6 +87,18 @@ public sealed class AppSettings : IJsonOnDeserializing, IJsonOnDeserialized
     /// <summary>保存的主题选择：system、light 或 dark。</summary>
     public string ThemeMode { get; set; } = "system";
 
+    /// <summary>可选强调色。system 表示系统强调色，空值保留 ClassNEX 原本的桌面配色。</summary>
+    public string? ThemeAccentColor { get; set; }
+
+    /// <summary>覆盖浮窗背景的可选 ARGB 颜色；空值保留主题背景。</summary>
+    public string? OverlayBackgroundColor { get; set; }
+
+    /// <summary>覆盖浮窗文字的可选 ARGB 颜色；空值跟随主题。</summary>
+    public string? OverlayForegroundColor { get; set; }
+
+    /// <summary>导入的浮窗圆角（DIP）。未指定时沿用 ClassNEX 的默认圆角。</summary>
+    public double? OverlayCornerRadius { get; set; }
+
     /// <summary>旧扩展兼容入口。托盘始终打开菜单（3），不再保存或同步点击动作。</summary>
     [JsonIgnore]
     public int TrayClickBehavior { get => 3; set { } }
@@ -111,6 +126,9 @@ public sealed class AppSettings : IJsonOnDeserializing, IJsonOnDeserialized
 
     /// <summary>是否显示次要课堂通知。</summary>
     public bool AllowMinorNotification { get; set; } = true;
+
+    /// <summary>本机是否使用用户选定的提醒音频；音频和此选择不随班级同步。</summary>
+    public bool UseLocalReminderSound { get; set; }
 
     /// <summary>课前、上课和下课通知的规则与文案。</summary>
     public NotificationSettings Notification { get; set; } = new();
@@ -219,6 +237,21 @@ public sealed class NotificationSettings
 
     /// <summary>是否在课程结束时提醒。</summary>
     public bool IsClassOffNotificationEnabled { get; set; } = true;
+
+    /// <summary>在最后一节课或其后的课间结束时发出放学提醒。旧档案默认沿用普通下课提醒。</summary>
+    public bool IsAfterSchoolNotificationEnabled { get; set; }
+
+    /// <summary>是否播放短提示音，不包含语音播报。</summary>
+    public bool IsSoundEnabled { get; set; }
+
+    /// <summary>提示音自身的音量百分比，不改变 Windows 主音量。</summary>
+    public int SoundVolume { get; set; } = 65;
+
+    /// <summary>用户未设置放学文案时显示的提示。</summary>
+    public const string DefaultAfterSchoolText = "今天的课程已结束，请同学们有序离开。";
+
+    /// <summary>放学提醒的正文。</summary>
+    public string AfterSchoolText { get; set; } = DefaultAfterSchoolText;
 
     /// <summary>旧格式使用的室内课提前量（秒）；新设置以课间剩余分钟数为准。</summary>
     public int InDoorClassPreparingDeltaTime { get; set; } = 60;

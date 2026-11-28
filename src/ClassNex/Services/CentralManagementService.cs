@@ -1,32 +1,32 @@
-using System.Text.Json;
 using Avalonia.Threading;
 using ClassNex.Models;
 
 namespace ClassNex.Services;
 
-public sealed class CentralManagementService : IDisposable
+public sealed partial class CentralManagementService : IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-    };
-
-    private readonly CentralManagementClient _client = new();
+    private readonly CentralManagementClient _client;
     private readonly CancellationTokenSource _lifetime = new();
     private Timer? _timer;
     private Timer? _publishTimer;
     private int _busy;
-    private int _publishing;
     private long _localVersion;
-    private long _publishedVersion;
+    private readonly CentralEditJournal _journal = new();
+    private string? _lastClassroomSettings;
+    private int _draftErrors;
+    private int _forcePull;
     private bool _polling;
-    private bool IsDirty => Volatile.Read(ref _publishedVersion) != Volatile.Read(ref _localVersion);
+    private bool IsDirty => _journal.Pending || Volatile.Read(ref _draftErrors) != 0;
     private bool _registeredForSession;
     private AccountProfile? _lastAccount;
     private bool _localEventsSubscribed;
     private DateTime _lastReportAt = DateTime.MinValue;
 
     public event Action<string>? StatusChanged;
+
+    public CentralManagementService() : this(new()) { }
+
+    public CentralManagementService(CentralManagementClient client) => _client = client;
 
     public void Start()
     {
@@ -38,8 +38,11 @@ public sealed class CentralManagementService : IDisposable
         if (!_localEventsSubscribed)
         {
             _lastAccount = AccountService.Current;
+            _lastClassroomSettings = CentralSettingsPayload.Serialize(AppServices.Settings);
+            BindDrafts(AppServices.Settings.CentralManagement);
             AppServices.LocalSettingsChanged += OnLocalSettingsChanged;
-            AppServices.Schedule.Saved += OnLocalSettingsChanged;
+            AppServices.LocalTimetableSwitched += OnLocalTimetableChanged;
+            AppServices.Schedule.Saved += OnLocalTimetableChanged;
             AccountService.Changed += OnAccountChanged;
             _localEventsSubscribed = true;
         }
@@ -50,20 +53,24 @@ public sealed class CentralManagementService : IDisposable
             Timeout.InfiniteTimeSpan,
             Timeout.InfiniteTimeSpan);
         UpdatePolling();
+        if (_journal.Pending) SchedulePublish(TimeSpan.FromMilliseconds(600));
     }
 
     private void OnAccountChanged()
     {
         if (ReferenceEquals(_lastAccount, AccountService.Current)) return;
         _lastAccount = AccountService.Current;
+        if (Paired(AppServices.Settings.CentralManagement)) return;
+        Interlocked.Increment(ref _connectionGeneration);
         _registeredForSession = false;
-        Interlocked.Exchange(ref _publishedVersion, Volatile.Read(ref _localVersion));
         UpdatePolling();
+        if (_journal.Pending) SchedulePublish(TimeSpan.FromMilliseconds(600));
     }
 
     private void UpdatePolling()
     {
-        var enabled = AppServices.Settings.CentralManagement.IsEnabled && AccountService.Current?.IsLoggedIn == true;
+        var management = AppServices.Settings.CentralManagement;
+        var enabled = management.IsEnabled && (Paired(management) || AccountService.Current?.IsLoggedIn == true);
         if (_polling == enabled) return;
         _polling = enabled;
         _timer?.Change(enabled ? TimeSpan.FromSeconds(1) : Timeout.InfiniteTimeSpan,
@@ -82,6 +89,7 @@ public sealed class CentralManagementService : IDisposable
         cancellationToken = linked.Token;
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
             return;
+        var generation = Volatile.Read(ref _connectionGeneration);
 
         try
         {
@@ -92,21 +100,31 @@ public sealed class CentralManagementService : IDisposable
                 return;
             }
 
+            if (Paired(management) && !await CheckPairingAsync(management, generation, cancellationToken)) return;
             NormalizeServerUrl(management);
             var accessToken = RequireAccessToken();
             var localVersion = Volatile.Read(ref _localVersion);
-            if (IsDirty)
-            {
-                SetStatus("本机更改等待自动上传");
-                return;
-            }
-            if (!_registeredForSession)
+            if (!BindDrafts(management) || Volatile.Read(ref _draftErrors) != 0) return;
+            if (!_registeredForSession && !Paired(management))
                 await RegisterDeviceAsync(cancellationToken);
             var config = await _client.PullAsync(
                 management.ServerUrl,
                 accessToken,
                 management.ClientId,
                 cancellationToken);
+            if (!management.IsEnabled || generation != Volatile.Read(ref _connectionGeneration)) return;
+            if (Volatile.Read(ref _localVersion) != localVersion || Volatile.Read(ref _draftErrors) != 0) return;
+            if (_journal.Pending)
+            {
+                if (config != null && config.ClassId == management.SelectedClassId)
+                {
+                    await ReceiveUneditedAsync(config, management, generation, localVersion, cancellationToken);
+                    if (ShouldReport() && generation == Volatile.Read(ref _connectionGeneration))
+                        await ReportAsync(accessToken, generation, cancellationToken);
+                    return;
+                }
+                foreach (var edit in _journal.Snapshot()) KeepConflict(management, edit);
+            }
 
             if (config is null)
             {
@@ -114,10 +132,11 @@ public sealed class CentralManagementService : IDisposable
                 management.SelectedClassId = "";
                 management.SelectedClassName = "";
                 management.AppliedRevision = 0;
+                BindDrafts(management);
                 management.LastSyncTime = DateTime.Now;
-                SetStatus("已连接，等待集控端分配班级");
+                SetStatus("已连接，等待集控端分配班级" + DraftNotice(management));
                 if (classWasAssigned || ShouldReport())
-                    await ReportAsync(accessToken, null, cancellationToken);
+                    await ReportAsync(accessToken, generation, cancellationToken);
                 return;
             }
 
@@ -126,44 +145,49 @@ public sealed class CentralManagementService : IDisposable
                 config.ClassId,
                 StringComparison.Ordinal);
             var applied = false;
-            if (!string.IsNullOrWhiteSpace(config.SettingsJson) &&
-                (classChanged || config.Revision > management.AppliedRevision))
+            var hasSettings = !string.IsNullOrWhiteSpace(config.SettingsJson);
+            var hasTimetable = !string.IsNullOrWhiteSpace(config.TimetableYaml);
+            if ((hasSettings || hasTimetable) &&
+                (classChanged || config.Revision > management.AppliedRevision || Volatile.Read(ref _forcePull) != 0))
             {
-                var remote = JsonSerializer.Deserialize<AppSettings>(
-                                 config.SettingsJson,
-                                 JsonOptions)
-                             ?? throw new InvalidOperationException("集控设置格式无效");
+                var current = await Dispatcher.UIThread.InvokeAsync(() => CentralSettingsPayload.Serialize(AppServices.Settings));
+                var remote = CentralSettingsPayload.Merge(current, hasSettings ? config.SettingsJson : "{}");
                 var accepted = await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (cancellationToken.IsCancellationRequested || Volatile.Read(ref _localVersion) != localVersion || IsDirty) return false;
+                    if (cancellationToken.IsCancellationRequested || generation != Volatile.Read(ref _connectionGeneration) || !management.IsEnabled || Volatile.Read(ref _localVersion) != localVersion || IsDirty) return false;
                     AppServices.ApplyManagedSettings(remote, config.TimetableYaml);
+                    _lastClassroomSettings = CentralSettingsPayload.Serialize(AppServices.Settings);
+                    management.AppliedRevision = config.Revision;
+                    management.SelectedClassId = config.ClassId;
+                    Interlocked.Exchange(ref _forcePull, 0);
                     return true;
                 });
                 if (!accepted) return;
                 management = AppServices.Settings.CentralManagement;
-                management.AppliedRevision = config.Revision;
                 applied = true;
             }
 
+            if (classChanged && !applied) management.AppliedRevision = 0;
             management.SelectedClassId = config.ClassId;
             management.SelectedClassName = config.ClassName;
+            if (!BindDrafts(management)) return;
             management.LastSyncTime = DateTime.Now;
-            SetStatus($"已同步 · {management.SelectedClassName} · 修订 {management.AppliedRevision}");
-            if (applied || ShouldReport())
-                await ReportAsync(accessToken, null, cancellationToken);
+            SetStatus($"已同步 · {management.SelectedClassName} · 修订 {management.AppliedRevision}" + DraftNotice(management));
+            if (classChanged || applied || ShouldReport())
+                await ReportAsync(accessToken, generation, cancellationToken,
+                    initial: hasSettings && hasTimetable ? null : config, observedVersion: localVersion);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (UnauthorizedAccessException) when (Paired(AppServices.Settings.CentralManagement)) { await ExpireBindingAsync(generation); }
         catch (Exception ex)
         {
+            if (generation != Volatile.Read(ref _connectionGeneration)) return;
             SetStatus("同步失败：" + ex.Message);
             if (ShouldReport())
             {
                 try
                 {
-                    await ReportAsync(
-                        AccountService.Current?.AccessToken ?? "",
-                        ex.Message,
-                        cancellationToken);
+                    await ReportAsync(RequireAccessToken(), generation, cancellationToken, error: ex.Message);
                 }
                 catch
                 {
@@ -176,19 +200,39 @@ public sealed class CentralManagementService : IDisposable
         }
     }
 
-    public void Disconnect()
+    public void Disconnect() => _ = DisconnectAsync();
+
+    private void ResetConnection(string status)
     {
         var management = AppServices.Settings.CentralManagement;
-        management.IsEnabled = false;
-        UpdatePolling();
+        foreach (var pending in _journal.Snapshot())
+        {
+            try
+            {
+                if (_journal.Archive(pending) is { } name) management.LastConflictDraft = name;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* The original pending file stays in CentralDrafts. */ }
+        }
+        if (Paired(management))
+        {
+            CentralPairingCredential.Forget();
+            _ticket = null;
+            _approved = false;
+            management.ClientId = "";
+        }
+        management.PairingCode = "";
         management.SelectedClassId = "";
         management.SelectedClassName = "";
         management.AppliedRevision = 0;
         management.LastSyncTime = null;
         _registeredForSession = false;
         _lastReportAt = DateTime.MinValue;
-        SaveManagement();
-        SetStatus("已断开集控");
+        management.IsEnabled = false;
+        UpdatePolling();
+        BindDrafts(management);
+        Interlocked.Exchange(ref _draftErrors, 0);
+        Interlocked.Exchange(ref _forcePull, 0);
+        SetStatus(status + DraftNotice(management), persist: true);
     }
 
     private async Task TickAsync()
@@ -196,69 +240,6 @@ public sealed class CentralManagementService : IDisposable
         if (!AppServices.Settings.CentralManagement.IsEnabled)
             return;
         await SyncNowAsync();
-    }
-
-    private void OnLocalSettingsChanged()
-    {
-        UpdatePolling();
-        if (!AppServices.Settings.CentralManagement.IsEnabled)
-        {
-            Interlocked.Exchange(ref _publishedVersion, Volatile.Read(ref _localVersion));
-            return;
-        }
-        Interlocked.Increment(ref _localVersion);
-        _publishTimer?.Change(TimeSpan.FromMilliseconds(600), Timeout.InfiniteTimeSpan);
-    }
-
-    private async Task PublishLocalAsync()
-    {
-        if (Interlocked.CompareExchange(ref _publishing, 1, 0) != 0)
-            return;
-
-        try
-        {
-            var management = AppServices.Settings.CentralManagement;
-            var version = Volatile.Read(ref _localVersion);
-            var cancellation = _lifetime.Token;
-            if (!management.IsEnabled)
-                return;
-            if (string.IsNullOrWhiteSpace(management.SelectedClassId))
-            {
-                Interlocked.Exchange(ref _publishedVersion, version);
-                return;
-            }
-
-            NormalizeServerUrl(management);
-            var accessToken = RequireAccessToken();
-            var timetable = File.Exists(AppServices.TimetablePath)
-                ? await File.ReadAllTextAsync(AppServices.TimetablePath, cancellation)
-                : "";
-            var revision = await _client.PublishAsync(
-                management.ServerUrl,
-                accessToken,
-                new CentralClientPublishRequest(
-                    management.ClientId,
-                    await Dispatcher.UIThread.InvokeAsync(() => CentralSettingsPayload.Serialize(AppServices.Settings)),
-                    timetable), cancellation);
-
-            management = AppServices.Settings.CentralManagement;
-            management.SelectedClassId = revision.ClassId;
-            management.SelectedClassName = revision.ClassName;
-            management.AppliedRevision = revision.Revision;
-            management.LastSyncTime = DateTime.Now;
-            Interlocked.Exchange(ref _publishedVersion, version);
-            SetStatus($"已同步本机更改 · {revision.ClassName} · 修订 {revision.Revision}");
-        }
-        catch (Exception ex)
-        {
-            SetStatus("本机更改上传失败：" + ex.Message);
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _publishing, 0);
-            if (IsDirty && _polling && !_lifetime.IsCancellationRequested)
-                _publishTimer?.Change(TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
-        }
     }
 
     private async Task RegisterDeviceAsync(CancellationToken cancellationToken)
@@ -284,33 +265,39 @@ public sealed class CentralManagementService : IDisposable
 
     private async Task ReportAsync(
         string accessToken,
-        string? error,
-        CancellationToken cancellationToken)
+        int generation,
+        CancellationToken cancellationToken,
+        string? error = null,
+        CentralConfigEnvelope? initial = null,
+        long observedVersion = 0)
     {
         var management = AppServices.Settings.CentralManagement;
-        if (string.IsNullOrWhiteSpace(accessToken) ||
-            string.IsNullOrWhiteSpace(management.ClientId))
-            return;
+        var clientId = management.ClientId;
+        var server = management.ServerUrl;
+        bool Connected() => !cancellationToken.IsCancellationRequested && management.IsEnabled &&
+            generation == Volatile.Read(ref _connectionGeneration) && management.ClientId == clientId && management.ServerUrl == server;
+        bool CanSeed() => Connected() && initial?.ClassId == management.SelectedClassId &&
+            observedVersion == Volatile.Read(ref _localVersion) && !IsDirty;
+        if (string.IsNullOrWhiteSpace(accessToken) || string.IsNullOrWhiteSpace(clientId) || !Connected()) return;
 
-        var timetable = File.Exists(AppServices.TimetablePath)
-            ? await File.ReadAllTextAsync(AppServices.TimetablePath, cancellationToken)
-            : "";
-        await _client.ReportAsync(
-            management.ServerUrl,
-            accessToken,
-            new CentralReportRequest(
-                management.ClientId,
-                AppServices.ProductVersion,
-                Environment.MachineName,
-                await Dispatcher.UIThread.InvokeAsync(() => CentralSettingsPayload.Serialize(AppServices.Settings)),
-                timetable,
-                error),
-            cancellationToken);
+        var report = new CentralReportRequest(clientId, AppServices.ProductVersion, Environment.MachineName, "", "", error);
+        if (initial != null && CanSeed())
+        {
+            var (settings, path) = await Dispatcher.UIThread.InvokeAsync(() => CanSeed()
+                ? (string.IsNullOrWhiteSpace(initial.SettingsJson) ? CentralSettingsPayload.Serialize(AppServices.Settings) : "",
+                   string.IsNullOrWhiteSpace(initial.TimetableYaml) ? AppServices.TimetablePath : "")
+                : ("", ""));
+            var timetable = File.Exists(path) ? await File.ReadAllTextAsync(path, cancellationToken) : "";
+            if (CanSeed()) report = report with { SettingsJson = settings, TimetableYaml = timetable };
+        }
+        if (!Connected()) return;
+        await _client.ReportAsync(server, accessToken, report, cancellationToken);
         _lastReportAt = DateTime.UtcNow;
     }
 
-    private static string RequireAccessToken()
+    private string RequireAccessToken()
     {
+        if (Paired(AppServices.Settings.CentralManagement)) return _ticket is { } ticket && _approved ? CentralManagementClient.AsDevice(ticket) : throw new UnauthorizedAccessException();
         var token = AccountService.Current?.AccessToken;
         if (string.IsNullOrWhiteSpace(token))
             throw new InvalidOperationException("请先登录 ClassNEX ID");
@@ -319,6 +306,7 @@ public sealed class CentralManagementService : IDisposable
 
     private static void NormalizeServerUrl(CentralManagementSettings management)
     {
+        if (Paired(management)) { management.ServerUrl = AppSettings.DefaultCentralEndpoint; return; }
         var value = management.ServerUrl.Trim().TrimEnd('/');
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -331,17 +319,14 @@ public sealed class CentralManagementService : IDisposable
         management.ServerUrl = value;
     }
 
-    private void SetStatus(string status)
+    private void SetStatus(string status, bool persist = false)
     {
-        if (string.Equals(
-                AppServices.Settings.CentralManagement.LastStatus,
-                status,
-                StringComparison.Ordinal))
-            return;
-
-        AppServices.Settings.CentralManagement.LastStatus = status;
+        var management = AppServices.Settings.CentralManagement;
+        var changed = !string.Equals(management.LastStatus, status, StringComparison.Ordinal);
+        if (!changed && !persist) return;
+        management.LastStatus = status;
         SaveManagement();
-        StatusChanged?.Invoke(status);
+        if (changed) StatusChanged?.Invoke(status);
     }
 
     private bool ShouldReport() =>
@@ -356,7 +341,8 @@ public sealed class CentralManagementService : IDisposable
         if (_localEventsSubscribed)
         {
             AppServices.LocalSettingsChanged -= OnLocalSettingsChanged;
-            AppServices.Schedule.Saved -= OnLocalSettingsChanged;
+            AppServices.LocalTimetableSwitched -= OnLocalTimetableChanged;
+            AppServices.Schedule.Saved -= OnLocalTimetableChanged;
             AccountService.Changed -= OnAccountChanged;
             _localEventsSubscribed = false;
         }

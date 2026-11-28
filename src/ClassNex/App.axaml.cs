@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using ClassNex.Core.Abstractions;
+using ClassNex.Models;
 using ClassNex.Services;
 using ClassNex.Styles;
 using ClassNex.Views;
@@ -38,11 +39,6 @@ public partial class App : Application
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            
-            desktop.ShutdownMode = AppServices.Settings.IsOobeCompleted
-                ? ShutdownMode.OnExplicitShutdown
-                : ShutdownMode.OnMainWindowClose;
-
             ApplyCiPalette();
             ApplyTheme(AppServices.Settings.ThemeMode);
 
@@ -52,19 +48,30 @@ public partial class App : Application
                 Environment.ExitCode = args.ApplicationExitCode;
                 Microsoft.UI.Xaml.Application.Current.Exit();
             };
-            if (!AppServices.Settings.IsOobeCompleted)
+            if (desktop.Args?.Contains("--preview-migration", StringComparer.Ordinal) == true)
             {
-                _oobeWindow = new Views.OobeWindow();
-                desktop.MainWindow = _oobeWindow;
-                _oobeWindow.Show();
 #if DEBUG
-                if (desktop.Args is ["--review-tray"]) Dispatcher.UIThread.Post(() => _ = ReviewTrayAsync(desktop));
+                if (IsIsolatedMigrationPreview()) ShowSetup(desktop, OobeMode.StandalonePreview);
                 else
 #endif
-                    InstallTray(_oobeWindow);
-                base.OnFrameworkInitializationCompleted();
-                return;
+                    desktop.Shutdown(2);
             }
+            else if (!AppServices.Settings.IsOobeCompleted) ShowSetup(desktop, OobeMode.FirstRun);
+            else StartClassroom(desktop);
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    private void StartClassroom(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        if (_mainWindow is null)
+        {
+            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+#if DEBUG
+            if (desktop.Args is ["--review-ui", _] && File.Exists(Path.Combine(AppContext.BaseDirectory, "..", ".classnex-review")))
+                AppServices.UseReviewClock(new ClassroomReviewClock());
+#endif
             _mainWindow = new MainWindow();
             _desktop = new NativeDesktop(_mainWindow);
             desktop.MainWindow = _mainWindow;
@@ -77,20 +84,17 @@ public partial class App : Application
             if (desktop.Args is ["--review-tray"])
             {
                 Dispatcher.UIThread.Post(() => _ = ReviewTrayAsync(desktop));
-                base.OnFrameworkInitializationCompleted();
                 return;
             }
             if (desktop.Args is ["--review-alpha-plugin"])
             {
                 Dispatcher.UIThread.Post(() => _ = VerifyLegacyPluginAsync(desktop));
-                base.OnFrameworkInitializationCompleted();
                 return;
             }
             if (desktop.Args is ["--review-account", var issuer, var control])
             {
                 _desktop.Connect();
                 Dispatcher.UIThread.Post(() => _ = VerifyAccountAsync(issuer, control, desktop));
-                base.OnFrameworkInitializationCompleted();
                 return;
             }
             if (desktop.Args is ["--review-ui", var output] &&
@@ -98,7 +102,6 @@ public partial class App : Application
             {
                 _desktop.Connect();
                 Dispatcher.UIThread.Post(() => _ = ReviewWindowsAsync(output, desktop), DispatcherPriority.Background);
-                base.OnFrameworkInitializationCompleted();
                 return;
             }
 #endif
@@ -272,8 +275,6 @@ public partial class App : Application
             }
 #endif
         }
-
-        base.OnFrameworkInitializationCompleted();
     }
 
     public static FluentAvaloniaTheme? FluentTheme => (FluentAvaloniaTheme?)Current?.Styles[0];
@@ -472,15 +473,6 @@ public partial class App : Application
     
     private static void ApplyCiPalette()
     {
-        var theme = FluentTheme;
-        if (theme is not null)
-        {
-            
-            
-            theme.CustomAccentColor = null;
-            theme.PreferUserAccentColor = true;
-        }
-
         if (Current is null)
             return;
 
@@ -502,6 +494,10 @@ public partial class App : Application
         var theme = FluentTheme;
         if (theme is null || Current is null)
             return;
+
+        Color? accent = AppServices.Settings.ThemeAccentColor is { } text && Color.TryParse(text, out var color) ? color : null;
+        if (theme.PreferUserAccentColor == accent.HasValue) theme.PreferUserAccentColor = !accent.HasValue;
+        if (theme.CustomAccentColor != accent) theme.CustomAccentColor = accent;
 
         switch (mode)
         {
@@ -550,6 +546,14 @@ public partial class App : Application
         (Current as App)?._desktop?.OpenSettings(page);
     }
 
+    internal static void EditWidget(WidgetConfig config)
+    {
+        if (Current is not App app || app._desktop == null) return;
+        app._desktop.OpenSettings("widget-layout");
+        var index = WidgetConfig.InDisplayOrder(AppServices.Settings.Widgets).ToList().IndexOf(config);
+        if (index >= 0) app._desktop.Settings?.SelectWidget(index);
+    }
+
     public static void OpenProfileEditor(int tabIndex = 0)
     {
         if (Current is not App app)
@@ -592,15 +596,19 @@ public partial class App : Application
 
     private void DisposeDesktopServices()
     {
-        _trayIcon?.Dispose();
-        _trayIcon = null;
+        StopClassroom();
+        AppServices.Day.Dispose();
+    }
+
+    private void StopClassroom()
+    {
+        RemoveTray();
         _desktop?.Dispose();
         _desktop = null;
         _nexVoice?.Dispose();
         AppServices.NexVoice = _nexVoice = null;
         _runtime?.Dispose();
         _runtime = null;
-        AppServices.Day.Dispose();
     }
 
     public static void ExitApp()
@@ -636,7 +644,7 @@ public partial class App : Application
             return;
         }
 
-        app._oobePreview = new Views.OobeWindow(preview: true);
+        app._oobePreview = new Views.OobeWindow(OobeMode.SettingsPreview);
         app._oobePreview.Closed += (_, _) => app._oobePreview = null;
         app._oobePreview.Show();
         app._oobePreview.Activate();
@@ -707,6 +715,14 @@ public partial class App : Application
     private void InstallTray(Window owner, Func<PixelPoint?>? cursor = null, WindowsTrayIcon.RegisterIcon? register = null) =>
         _trayIcon ??= new WindowsTrayIcon(owner, ShowTrayMenu, cursor, register);
 
+    private void RemoveTray()
+    {
+        _trayIcon?.Dispose();
+        _trayIcon = null;
+        _trayMenu?.Close();
+        _trayMenu = null;
+    }
+
     private void ShowTrayMenu(PixelRect? anchor, bool keyboard)
     {
         EnsureTrayMenu();
@@ -737,7 +753,12 @@ public partial class App : Application
             new Views.TrayMenuWindow.Item("\uE19E", "加载课表…", () => _ = LoadTimetableFromMenuAsync()),
             new Views.TrayMenuWindow.Item("\uE24A", "换课…", () => OpenProfileEditor(3)),
             Views.TrayMenuWindow.Separator,
-            new Views.TrayMenuWindow.Item("\uE12C", "编辑主界面…", () => OpenSettings("widget-layout")),
+            new Views.TrayMenuWindow.Item("\uE12C", "编辑主界面…", () =>
+            {
+                if (_mainWindow is not { } overlay) return;
+                if (!overlay.IsVisible) ToggleMainWindow();
+                overlay.EnterEditMode();
+            }),
             new Views.TrayMenuWindow.Item("\uE154", "应用设置…", () => OpenSettings()),
             Views.TrayMenuWindow.Separator,
             new Views.TrayMenuWindow.Item("\uE412", "NEX Intelligence…", OpenNexChat,

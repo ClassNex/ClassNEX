@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Numerics;
-using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -11,30 +10,36 @@ using Avalonia.Threading;
 using AvaloniaFluentUI.Windowing;
 using ClassNex.Services;
 using ClassNex.Styles;
-using Windows.UI.ViewManagement;
 
 namespace ClassNex.Views;
 
+internal enum OobeMode { FirstRun, SettingsPreview, StandalonePreview }
+
 public partial class OobeWindow : AppWindow
 {
-    private const int PageCount = 5;
-    private static readonly TimeSpan PageMotion = TimeSpan.FromMilliseconds(360);
-    private static readonly CubicEaseOut EaseOut = new();
+    private enum Page { Welcome, Data, Import, Preferences, Account, More, Finish }
+    private const int StepCount = 6;
+    private static readonly TimeSpan RepeatTapGuard = TimeSpan.FromMilliseconds(110);
     private static readonly string[] Greetings =
     [
         "你好", "Hello", "こんにちは", "안녕하세요", "Bonjour", "Hola", "Hallo", "Привет",
         "Ciao", "Olá", "Xin chào", "สวัสดี", "مرحبا", "नमस्ते", "Merhaba", "Hej",
     ];
 
-    private readonly bool _preview;
-    private readonly UISettings _systemUi = new();
+    private readonly OobeMode _mode;
+    private bool IsPreview => _mode != OobeMode.FirstRun;
+    internal event Action? SetupCompleted;
+    private readonly bool _initialRunAtStartup;
     private readonly DispatcherTimer _greetingTimer = new() { Interval = TimeSpan.FromMilliseconds(1400) };
-    private readonly DispatcherTimer _stepGate = new();
     private CancellationTokenSource? _artworkLoad;
     private Bitmap? _artwork;
-    private int _page, _greetingIndex, _greetingEpoch, _lastDirection;
-    private bool _isEnglish, _pageSwitching, _finishing, _closed;
-    internal bool IsNavigationSettled => !_pageSwitching;
+    private Page _page;
+    private int _greetingIndex, _greetingEpoch;
+    private long _lastStep;
+    private Button? _lastStepButton;
+    private bool _isEnglish, _finishing, _closed;
+    internal bool IsNavigationSettled => _lastStep == 0 || Stopwatch.GetElapsedTime(_lastStep) >= RepeatTapGuard;
+    private bool IsRepeatedTap(Button button) => ReferenceEquals(button, _lastStepButton) && !IsNavigationSettled;
 #if DEBUG
     private bool _suppressProbeMotion;
     partial void SuppressMotionForProbe(ref bool suppressed)
@@ -44,25 +49,25 @@ public partial class OobeWindow : AppWindow
     }
 #endif
 
-    private bool MotionEnabled => _systemUi.AnimationsEnabled
+    private bool MotionEnabled => DesktopMotion.IsEnabled
 #if DEBUG
         && !_suppressProbeMotion
 #endif
         ;
 
-    public OobeWindow() : this(false) { }
+    public OobeWindow() : this(OobeMode.FirstRun) { }
 
-    public OobeWindow(bool preview)
+    internal OobeWindow(OobeMode mode)
     {
-        _preview = preview;
+        _mode = mode;
+        _initialRunAtStartup = AppServices.Settings.RunAtStartup;
         InitializeComponent();
-        if (preview) Topmost = true;
+        if (IsPreview) Topmost = true;
         LoadCurrentSettings();
         WireEvents();
         _greetingTimer.Tick += (_, _) => RotateGreeting();
-        _stepGate.Tick += (_, _) => { _stepGate.Stop(); _pageSwitching = false; };
 #if DEBUG
-        if (int.TryParse(Environment.GetEnvironmentVariable("CLASSNEX_VERIFY_OOBE"), out var target))
+        if (Enum.TryParse<Page>(Environment.GetEnvironmentVariable("CLASSNEX_VERIFY_OOBE"), true, out var target) && Enum.IsDefined(target))
             Dispatcher.UIThread.Post(() => SwitchPage(target), DispatcherPriority.Background);
 #endif
     }
@@ -76,12 +81,20 @@ public partial class OobeWindow : AppWindow
         ArmGreeting();
     }
 
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (_migrationOperation is null) return;
+        e.Cancel = true;
+        _closeAfterMigration = true;
+        CancelMigration();
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
         ++_greetingEpoch;
         _greetingTimer.Stop();
-        _stepGate.Stop();
         _artworkLoad?.Cancel();
         WelcomeImage.Background = null;
         _artwork?.Dispose();
@@ -94,12 +107,12 @@ public partial class OobeWindow : AppWindow
         var epoch = ++_greetingEpoch;
         _greetingTimer.Stop();
         _artworkLoad?.Cancel();
-        if (_closed || _page != 0) return;
+        if (_closed || _page != Page.Welcome) return;
         _greetingIndex = 0;
         GreetingText.Text = Greetings[0];
         RequestAnimationFrame(frameTime =>
         {
-            if (_closed || !IsVisible || _page != 0 || epoch != _greetingEpoch) return;
+            if (_closed || !IsVisible || _page != Page.Welcome || epoch != _greetingEpoch) return;
             if (_artwork is null) _ = LoadArtworkAsync(epoch);
             if (MotionEnabled) _greetingTimer.Start();
         });
@@ -135,7 +148,7 @@ public partial class OobeWindow : AppWindow
 
     private void RotateGreeting()
     {
-        if (_closed || _page != 0 || !MotionEnabled)
+        if (_closed || _page != Page.Welcome || !MotionEnabled)
         {
             _greetingTimer.Stop();
             return;
@@ -147,18 +160,39 @@ public partial class OobeWindow : AppWindow
 
     private void WireEvents()
     {
-        NextButton.Click += (_, _) =>
+        NextButton.Click += async (_, _) =>
         {
-            if (_page == PageCount - 1)
+            switch (_page)
             {
-                Finish();
-                return;
+                case Page.Welcome: SwitchPage(Page.Data, NextButton); break;
+                case Page.Import when _migrationFinished: SwitchPage(Page.Preferences, NextButton); break;
+                case Page.Import when !IsRepeatedTap(NextButton): await RunImportAsync(); break;
+                case Page.Preferences: SwitchPage(Page.Account, NextButton); break;
+                case Page.Account: SwitchPage(Page.More, NextButton); break;
+                case Page.More: SwitchPage(Page.Finish, NextButton); break;
+                case Page.Finish: Finish(); break;
             }
-
-            SwitchPage(_page + 1);
         };
 
-        BackButton.Click += (_, _) => SwitchPage(_page - 1);
+        BackButton.Click += (_, _) =>
+        {
+            if (_migrationOperation is not null) { CancelMigration(); return; }
+            var previous = _page switch
+            {
+                Page.Data => Page.Welcome,
+                Page.Import when !_migrationFinished => Page.Data,
+                Page.Preferences => _migrationFinished ? Page.Import : Page.Data,
+                Page.Account => Page.Preferences,
+                Page.More => Page.Account,
+                Page.Finish => Page.More,
+                _ => _page,
+            };
+            SwitchPage(previous, BackButton);
+        };
+        NewDeviceButton.Click += (_, _) => { if (_page == Page.Data) SwitchPage(Page.Preferences, NewDeviceButton); };
+        ImportDeviceButton.Click += (_, _) => { if (_page == Page.Data) SwitchPage(Page.Import, ImportDeviceButton); };
+        BrowseImportButton.Click += async (_, _) => await BrowseImportAsync();
+        CleanupToggle.IsCheckedChanged += (_, _) => RefreshMigrationPage();
 
         LanguageCombo.SelectionChanged += (_, _) =>
         {
@@ -171,7 +205,7 @@ public partial class OobeWindow : AppWindow
         LicenseLink.Click += (_, _) => OpenUrl("https://github.com/ClassNex/ClassNEX/blob/main/LICENSE");
 
         OobeLoginButton.Click += (_, _) => StartOobeLogin();
-        OobeLogoutButton.Click += (_, _) => AccountService.Logout();
+        OobeLogoutButton.Click += (_, _) => { if (!IsPreview) AccountService.Logout(); };
 
         AccountService.Changed += RefreshOobeAccount;
 
@@ -244,7 +278,6 @@ public partial class OobeWindow : AppWindow
             MoreBody.Text = "Let NEX listen for its wake word after setup. You can also open NEX without a microphone.";
             VoiceWakeLabel.Text = "Listen for the wake word";
             FinishTitle.Text = "You're all set";
-            FinishBody.Text = "ClassNEX will restart and show the timetable widget on your desktop.";
             BackButton.Content = "Back";
         }
         else
@@ -267,28 +300,36 @@ public partial class OobeWindow : AppWindow
             MoreBody.Text = "开启后，NEX 会在向导完成后使用麦克风监听唤醒词。关闭也可以手动打开 NEX。";
             VoiceWakeLabel.Text = "监听唤醒词";
             FinishTitle.Text = "一切就绪";
-            FinishBody.Text = "点击「完成」后 ClassNEX 会重新启动，并在桌面上显示课表浮窗。";
             BackButton.Content = "上一步";
         }
+        UpdateFinishMessage();
+        SetMigrationLanguage();
         UpdateFooter();
     }
 
     private void UpdateFooter()
     {
-        BackButton.IsVisible = _page > 0;
+        var importing = _page == Page.Import;
+        var canKeepSource = _cleanupStage is ClassIslandCleanupStage.CheckingPackage or ClassIslandCleanupStage.VerifyingSource;
+        BackButton.IsVisible = _page != Page.Welcome && (!importing || !_migrationFinished || canKeepSource);
+        BackButton.IsEnabled = !importing || !_pickerOpen && _cleanupStage != ClassIslandCleanupStage.Recycling && _migrationOperation?.IsCancellationRequested != true;
+        BackButton.Content = canKeepSource ? L("保留原目录", "Keep original folder") : importing && _migrationOperation is not null ? L("取消", "Cancel") : L("上一步", "Back");
+        NextButton.IsVisible = _page != Page.Data;
+        NextButton.IsEnabled = !importing || !_pickerOpen && _migrationOperation is null && (_migrationFinished || _importPlan is not null);
         NextButton.Content = _page switch
         {
-            0 => _isEnglish ? "Agree and continue" : "同意并继续",
-            PageCount - 1 => _isEnglish ? "Finish" : "完成",
-            _ => _isEnglish ? "Continue" : "继续",
+            Page.Welcome => L("同意并继续", "Agree and continue"),
+            Page.Import when !_migrationFinished => IsPreview ? L("预览迁移", "Preview import") : L("开始迁移", "Start migration"),
+            Page.Finish => L("完成", "Finish"),
+            _ => L("继续", "Continue"),
         };
-        StepIndicator.Text = _isEnglish
-            ? $"Step {_page + 1} of {PageCount}"
-            : $"第 {_page + 1} 步 / 共 {PageCount} 步";
+        var step = _page <= Page.Data ? (int)_page + 1 : (int)_page;
+        StepIndicator.Text = L($"第 {step} 步 / 共 {StepCount} 步", $"Step {step} of {StepCount}");
     }
 
     private void StartOobeLogin()
     {
+        if (IsPreview) return;
         OobeLoginStatus.Text = _isEnglish
             ? "Opening the secure sign-in window…"
             : "正在打开安全登录窗口…";
@@ -302,22 +343,22 @@ public partial class OobeWindow : AppWindow
             Dispatcher.UIThread.Post(RefreshOobeAccount);
             return;
         }
-        if (_closed || _page != 2) return;
+        if (_closed || _page != Page.Account) return;
         var profile = AccountService.Current;
         var loggedIn = profile is not null;
 
         OobeAccountCard.IsVisible = loggedIn;
-        OobeLogoutButton.IsVisible = loggedIn;
-        OobeLoginButton.IsEnabled = !loggedIn;
+        OobeLogoutButton.IsVisible = loggedIn && !IsPreview;
+        OobeLoginButton.IsEnabled = !loggedIn && !IsPreview;
 
         if (!loggedIn)
         {
             if (!string.IsNullOrEmpty(OobeAccountName.Text)) AccountAvatar.Apply(OobeAvatar, "", null);
             OobeAccountName.Text = null;
             OobeAccountEmail.Text = null;
-            OobeLoginStatus.Text = _isEnglish
-                ? "You can sign in or register in your default browser."
-                : "可以在默认浏览器中登录或注册 ClassNEX 账户。";
+            OobeLoginStatus.Text = IsPreview
+                ? L("向导预览不会更改账户。", "This preview does not change your account.")
+                : L("可以在默认浏览器中登录或注册 ClassNEX 账户。", "You can sign in or register in your default browser.");
             return;
         }
 
@@ -330,17 +371,17 @@ public partial class OobeWindow : AppWindow
         AccountAvatar.Apply(OobeAvatar, profile.DisplayName, AccountService.AvatarImagePath);
     }
 
-    private void SwitchPage(int page)
+    private void SwitchPage(Page target, Button? button = null)
     {
-        if (_closed || _finishing) return;
-        var target = Math.Clamp(page, 0, PageCount - 1);
-        var direction = Math.Sign(target - _page);
-        if (direction == 0 || (_pageSwitching && direction == _lastDirection)) return;
-
+        if (_closed || _finishing || _pickerOpen || _migrationOperation is not null) return;
+        var direction = Math.Sign((int)target - (int)_page);
+        if (direction == 0 || button is not null && IsRepeatedTap(button)) return;
         CurrentPage().IsVisible = false;
         _page = target;
         CurrentPage().IsVisible = true;
-        if (_page == 2) RefreshOobeAccount();
+        if (_page == Page.Account) RefreshOobeAccount();
+        if (_page == Page.Import) RefreshMigrationPage();
+        if (_page == Page.Finish) UpdateFinishMessage();
         UpdateFooter();
         ArmGreeting();
 
@@ -349,35 +390,33 @@ public partial class OobeWindow : AppWindow
         {
             var shift = host.Compositor.CreateVector3KeyFrameAnimation();
             var origin = new Vector3((float)PageBody.Bounds.X, (float)PageBody.Bounds.Y, 0);
-            shift.Duration = PageMotion;
-            shift.InsertKeyFrame(0, origin + new Vector3(18 * direction, 0, 0));
-            shift.InsertKeyFrame(1, origin, EaseOut);
+            shift.Duration = DesktopMotion.Enter;
+            shift.InsertKeyFrame(0, origin + new Vector3(12 * direction, 0, 0));
+            shift.InsertKeyFrame(1, origin, DesktopMotion.EnterEase);
             host.StartAnimation(nameof(host.Offset), shift);
             FadeIn(host, .8f);
         }
-
-        _lastDirection = direction;
-        _pageSwitching = true;
-        _stepGate.Stop();
-        _stepGate.Interval = TimeSpan.FromMilliseconds(animate ? 240 : 135);
-        _stepGate.Start();
+        _lastStepButton = button;
+        _lastStep = Stopwatch.GetTimestamp();
     }
 
     private static void FadeIn(CompositionVisual visual, float initial)
     {
         var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
-        fade.Duration = TimeSpan.FromMilliseconds(200);
+        fade.Duration = DesktopMotion.Enter;
         fade.InsertKeyFrame(0, initial);
-        fade.InsertKeyFrame(1, 1, EaseOut);
+        fade.InsertKeyFrame(1, 1, DesktopMotion.EnterEase);
         visual.StartAnimation(nameof(visual.Opacity), fade);
     }
 
     private Control CurrentPage() => _page switch
     {
-        0 => PageWelcome,
-        1 => PagePreferences,
-        2 => PageAccount,
-        3 => PageMore,
+        Page.Welcome => PageWelcome,
+        Page.Data => PageData,
+        Page.Import => PageImport,
+        Page.Preferences => PagePreferences,
+        Page.Account => PageAccount,
+        Page.More => PageMore,
         _ => PageFinish,
     };
 
@@ -409,32 +448,66 @@ public partial class OobeWindow : AppWindow
         await dialog.ShowAsync(this);
     }
 
+    private void UpdateFinishMessage() => FinishBody.Text = _mode switch
+    {
+        OobeMode.SettingsPreview => L("点击「完成」返回当前桌面，预览中的更改不会保存。", "Select Finish to return to your desktop without saving preview changes."),
+        OobeMode.StandalonePreview => L("点击「完成」显示预览课表。此处的选择不影响你的设备。", "Select Finish to open the sample timetable. Your device settings will not change."),
+        _ when _migrationFinished && !AppServices.Settings.IsMainWindowVisible => L("课表浮窗将保留隐藏状态。需要时可从托盘菜单显示浮窗。", "The timetable will stay hidden. You can show it from the system tray."),
+        _ => L("点击「完成」在桌面上显示课表浮窗。", "Select Finish to show the timetable on your desktop."),
+    };
+
     private void Finish()
     {
-        if (_closed || _finishing || _pageSwitching || _page != PageCount - 1) return;
+        if (_closed || _finishing || IsRepeatedTap(NextButton) || _page != Page.Finish) return;
         _finishing = true;
-        if (_preview)
+        if (_mode == OobeMode.SettingsPreview)
         {
             Close();
             return;
         }
 
         var s = AppServices.Settings;
-        s.IsOobeCompleted = true;
-        s.SemesterStartDate = SemesterPicker.SelectedDate?.Date;
-        s.Language = _isEnglish ? "en-US" : "zh-CN";
-        s.ThemeMode = ThemeCombo.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" };
-        var runAtStartup = RunAtStartupCheck.IsChecked == true;
-        if (s.RunAtStartup != runAtStartup)
+        var previous = (s.IsOobeCompleted, s.IsMainWindowVisible, s.SemesterStartDate, s.Language, s.ThemeMode, s.RunAtStartup, s.IsNexVoiceWakeEnabled);
+        void RestoreDraft() => (s.IsOobeCompleted, s.IsMainWindowVisible, s.SemesterStartDate, s.Language, s.ThemeMode, s.RunAtStartup, s.IsNexVoiceWakeEnabled) = previous;
+        if (!IsPreview)
         {
-            s.RunAtStartup = runAtStartup;
-            StartupRegistry.SetRunAtStartup(runAtStartup);
+            s.IsOobeCompleted = true;
+            if (!_migrationFinished) s.IsMainWindowVisible = true;
+            s.SemesterStartDate = SemesterPicker.SelectedDate?.Date;
+            s.Language = _isEnglish ? "en-US" : "zh-CN";
+            s.ThemeMode = ThemeCombo.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" };
+            s.RunAtStartup = RunAtStartupCheck.IsChecked == true;
+            s.IsNexVoiceWakeEnabled = VoiceWakeCheck.IsChecked == true;
+            try { AppServices.SettingsStore.Save(s); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                Trace.WriteLine(ex);
+                RestoreDraft();
+                _finishing = false;
+                FinishBody.Text = L("无法保存向导设置。请检查数据目录的写入权限或可用空间，再点击「完成」重试。", "Setup could not save your settings. Check write access and free space, then select Finish to retry.");
+                return;
+            }
         }
-        s.IsNexVoiceWakeEnabled = VoiceWakeCheck.IsChecked == true;
-        s.IsMainWindowVisible = true;
-        Services.SettingsService.Save(s);
-
-        App.RestartApplication();
+        try
+        {
+            var enterDesktop = SetupCompleted ?? throw new InvalidOperationException("缺少桌面启动入口。");
+            enterDesktop();
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError("Unable to enter the classroom: {0}", ex);
+            if (!IsPreview)
+            {
+                RestoreDraft();
+                try { AppServices.SettingsStore.Save(s); }
+                catch (Exception rollback) when (rollback is IOException or UnauthorizedAccessException or System.Security.SecurityException) { Trace.TraceError("{0}", rollback); }
+            }
+            _finishing = false;
+            FinishBody.Text = L("尚未能打开桌面课表。请再次点击「完成」重试。", "The desktop timetable could not open. Select Finish to try again.");
+            return;
+        }
+        if (!IsPreview && _initialRunAtStartup != s.RunAtStartup) StartupRegistry.SetRunAtStartup(s.RunAtStartup);
+        Close();
     }
 
     private static void OpenUrl(string url)

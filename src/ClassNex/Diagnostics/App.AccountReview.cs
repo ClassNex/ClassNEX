@@ -43,7 +43,7 @@ public partial class App
             using var response = await browser.GetAsync(AccountService.BuildLoginUrl());
             response.EnsureSuccessStatusCode();
             string? code = null;
-            for (var i = 0; i < 40 && !AccountService.TryTakeCode(out code); i++) await Task.Delay(50);
+            for (var i = 0; i < 40 && !AccountService.TryTakeCallback(out code, out _); i++) await Task.Delay(50);
             if (code is null) throw new InvalidOperationException("No desktop callback");
             var (ok, message) = await AccountService.CompleteLoginAsync(code);
             if (!ok || AccountService.Current is not { Name: "fixture", Email: "fixture@example.invalid" })
@@ -58,7 +58,20 @@ public partial class App
             if (!ReferenceEquals(account, AccountService.Current) || AppServices.Settings.NexApiKey != "local-test-value" ||
                 CentralSettingsPayload.Serialize(AppServices.Settings).Contains("local-test-value", StringComparison.Ordinal) ||
                 SettingsService.Load().ThemeMode != "dark") throw new InvalidOperationException("Managed settings lost account, local credentials or theme");
-            if (!File.Exists(Path.Combine(SettingsService.DataDirectory, "account.json"))) throw new InvalidOperationException("Account not persisted");
+            var accountFile = Path.Combine(SettingsService.DataDirectory, "account.json");
+            static bool ProtectedRecord(string path, AccountProfile expected)
+            {
+                using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+                return !document.RootElement.TryGetProperty(nameof(AccountProfile.AccessToken), out _) &&
+                    document.RootElement.TryGetProperty("ProtectedAccessToken", out var encrypted) && encrypted.TryGetBytesFromBase64(out var bytes) && bytes.Length > 0 &&
+                    !File.ReadAllText(path).Contains(expected.AccessToken, StringComparison.Ordinal);
+            }
+            if (!ProtectedRecord(accountFile, account)) throw new InvalidOperationException("Account credential not protected on disk");
+            File.WriteAllText(accountFile, JsonSerializer.Serialize(account));
+            AccountService.Load();
+            if (!ProtectedRecord(accountFile, account) || AccountService.Current is not { } restored || restored.AccessToken != account.AccessToken)
+                throw new InvalidOperationException("Old account did not migrate without losing its session");
+            account = restored;
             await VerifyLiveSyncAsync(control, account.AccessToken);
             AppServices.Settings.NexApiBaseUrl = issuer;
             var agent = AppServices.Ai.CreateAgent(Services.NexIntelligence.NexPermission.ReadOnly);
@@ -87,6 +100,13 @@ public partial class App
                     Cancel();
                     Require(ReferenceEquals(account, AccountService.Current) && !AccountService.FlowActive && AppServices.Settings.Email == account.Email && File.Exists(cached), "Cancel must keep the first identity and avatar");
 
+                    await Command("denied");
+                    await StartSwitch();
+                    using (var declined = await browser.GetAsync(location)) declined.EnsureSuccessStatusCode();
+                    await Until(() => login.FindControl<TextBlock>("FlowStatusText")!.Text == "已取消浏览器授权。", "Provider cancellation left the login window waiting");
+                    Require(ReferenceEquals(account, AccountService.Current) && !AccountService.FlowActive, "Provider cancellation must retain the signed-in account");
+                    Cancel();
+
                     await Command("fail");
                     await StartSwitch();
                     using (var failure = await browser.GetAsync(location)) failure.EnsureSuccessStatusCode();
@@ -108,6 +128,7 @@ public partial class App
                     var legacy = Path.Combine(SettingsService.DataDirectory, "account_avatar.png");
                     await File.WriteAllBytesAsync(legacy, pixels);
                     AccountService.Load();
+                    Require(AccountService.Current is { Name: "second", AccessToken: "fixture-second" }, "The protected credential did not survive reopening");
                     await VerifyIdentityAsync("课表测试乙", "", false);
                     Require(!File.Exists(legacy) && AccountService.AvatarImagePath is null, "Unowned legacy avatar was reused at cold load");
                     AppServices.Settings.UserName = "单独保存的本机名称";

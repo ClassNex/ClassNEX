@@ -20,21 +20,25 @@ public partial class MainWindow
     private double _pressScaling;
     private PixelPoint? _dragAnchor;
     private Screen? _dragScreen;
-    private bool _placementQueued, _suppressTap;
+    private bool _placementQueued;
+    private bool _readingOverflow;
     private (PixelRect Island, int Radius, PixelRect? Toolbar, int ToolRadius)? _inputRegion;
+
+    private static double ClassroomHoverOpacity => double.IsFinite(AppServices.Settings.HoverOpacity)
+        ? Math.Clamp(AppServices.Settings.HoverOpacity, 0, 1) : 1;
+
+    private bool FadesOnHover => !_editMode && !_readingOverflow && !_nexPanelActive && ClassroomHoverOpacity < 1;
+
+    private bool PassesPointerThrough => !LinePanel.IsHitTestVisible ||
+        (!_editMode && !_readingOverflow && (AppServices.Settings.IsClickThrough || FadesOnHover));
 
     private void WirePlacement()
     {
-        LinePanel.AddHandler(PointerPressedEvent, IslandPressed, RoutingStrategies.Bubble);
-        LinePanel.AddHandler(PointerMovedEvent, IslandMoved, RoutingStrategies.Bubble, true);
-        LinePanel.AddHandler(PointerReleasedEvent, IslandReleased, RoutingStrategies.Tunnel, true);
-        LinePanel.AddHandler(PointerCaptureLostEvent, (_, e) =>
-        {
-            if (e.Pointer == _placementPointer) FinishIslandDrag(false);
-        }, RoutingStrategies.Tunnel | RoutingStrategies.Direct, true);
+        MaskTitleViewport.ScrollChanged += OnReminderScrollChanged;
+        NotificationBodyViewport.ScrollChanged += OnReminderScrollChanged;
         LinePanel.Tapped += (_, e) =>
         {
-            if (!CanUseGesture || _suppressTap) return;
+            if (!CanUseGesture) return;
             switch (TapTarget(e.Source))
             {
                 case "OverlayImportHint": App.OpenProfileEditor(0); break;
@@ -46,7 +50,7 @@ public partial class MainWindow
         };
         LinePanel.DoubleTapped += (_, e) =>
         {
-            if (!CanUseGesture || _suppressTap || TapTarget(e.Source) != null || IsButton(e.Source)) return;
+            if (!CanUseGesture || TapTarget(e.Source) != null || IsButton(e.Source)) return;
             App.OpenSettings();
             e.Handled = true;
         };
@@ -59,33 +63,57 @@ public partial class MainWindow
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
         SizeChanged += (_, _) => QueuePlacement();
-        IslandBackground.SizeChanged += (_, _) => QueuePlacement();
+        IslandBackground.SizeChanged += (_, _) => { _lastHoverPoint = null; QueuePlacement(); };
         EditBarHost.SizeChanged += (_, _) => QueuePlacement();
     }
 
-    private bool CanUseGesture => IsVisible && !_closed && !_editMode && !_showingNotification && !AppServices.Settings.IsClickThrough;
+    private bool CanUseGesture => IsVisible && !_closed && !_editMode && !_showingNotification && !PassesPointerThrough;
+    private bool CanPlaceIsland => IsVisible && !_closed && _editMode && !_showingNotification && !_nexPanelActive;
+
+    private void OnReminderScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (e.ExtentDelta.Y != 0 || e.ViewportDelta.Y != 0) RefreshReminderInput();
+    }
+
+    private void RefreshReminderInput()
+    {
+        ScrollViewer? view = null;
+        if (IsVisible && !_closed && !_editMode && !_nexPanelActive && _showingNotification && !_overlayExiting)
+        {
+            if (NotificationMask.IsVisible)
+                view = NotificationMask.IsHitTestVisible ? MaskTitleViewport : null;
+            else if (NotificationOverlay.IsVisible && NotificationOverlay.IsHitTestVisible)
+                view = NotificationBodyViewport;
+        }
+
+        var reading = view != null && view.Viewport.Height > 0 && view.Extent.Height - view.Viewport.Height > .5;
+        if (reading == _readingOverflow) return;
+        _readingOverflow = reading;
+        if (_closed) return;
+        ApplyMotionPreference();
+        UpdateRunningState();
+    }
+
     private static bool IsButton(object? source) => source is Visual visual && visual.GetSelfAndVisualAncestors().Any(v => v is Button or Thumb);
     private static string? TapTarget(object? source) => (source as Visual)?.GetSelfAndVisualAncestors().OfType<Control>()
         .FirstOrDefault(x => x.Name is "OverlayImportHint" or "OverlayWidgetsHint" or "NexPanel")?.Name;
 
     private void IslandPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!CanUseGesture || !e.Pointer.IsPrimary || IsButton(e.Source) || _placementPointer != null ||
+        if (!CanPlaceIsland || sender is not Control handle || !e.Pointer.IsPrimary || _placementPointer != null ||
             !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || GetIslandScreenRect() is not { } bounds) return;
-        if (e.Pointer.Type == PointerType.Touch && (WidgetViewport.Extent.Width > WidgetViewport.Viewport.Width + 1 || WidgetViewport.Extent.Height > WidgetViewport.Viewport.Height + 1)) return;
-        _suppressTap = false;
         _pressPoint = this.PointToScreen(e.GetPosition(this));
-        if (!bounds.Contains(_pressPoint)) return;
         _pressIsland = bounds;
         _pressScaling = RenderScaling;
         _placementPointer = e.Pointer;
-        _captureOwner = e.Source as IInputElement ?? LinePanel;
-        e.Pointer.Capture(_captureOwner);
+        _captureOwner = handle;
+        e.Pointer.Capture(handle);
+        e.Handled = true;
     }
 
     private void IslandMoved(object? sender, PointerEventArgs e)
     {
-        if (e.Pointer != _placementPointer || !CanUseGesture) return;
+        if (e.Pointer != _placementPointer || !CanPlaceIsland) return;
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) { FinishIslandDrag(true); return; }
         var p = this.PointToScreen(e.GetPosition(this));
         var threshold = Math.Max(3, 4 * _pressScaling);
@@ -96,29 +124,28 @@ public partial class MainWindow
         var size = new PixelSize((int)Math.Round(_pressIsland.Width * ratio), (int)Math.Round(_pressIsland.Height * ratio));
         var desired = new PixelPoint(p.X - (int)Math.Round((_pressPoint.X - _pressIsland.X) * ratio), p.Y - (int)Math.Round((_pressPoint.Y - _pressIsland.Y) * ratio));
         _dragAnchor = ClampIsland(screen.WorkingArea, size, desired);
-        _suppressTap = true;
         EnforcePlacement();
         e.Handled = true;
     }
 
     private void IslandReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (e.Pointer != _placementPointer || e.InitialPressMouseButton != MouseButton.Left) return;
-        if (_dragAnchor != null) e.Handled = true;
+        if (e.Pointer != _placementPointer || (e.Pointer.Type == PointerType.Mouse && e.InitialPressMouseButton != MouseButton.Left)) return;
+        e.Handled = true;
         FinishIslandDrag(true);
     }
 
     private void FinishIslandDrag(bool save)
     {
         if (_placementPointer is not { } pointer) return;
-        var anchor = _dragAnchor;
+        var moved = _dragAnchor.HasValue;
+        var position = save && moved && IsVisible && !_closed ? GetIslandScreenRect()?.Position : null;
         var owner = _captureOwner;
         _captureOwner = null;
         _placementPointer = null; _dragAnchor = null; _dragScreen = null;
         if (ReferenceEquals(pointer.Captured, owner)) pointer.Capture(null);
-        if (anchor is not { } point) return;
-        if (save && !_closed && IsVisible) SavePlacement(point);
-        QueuePlacement();
+        if (position is { } point) SavePlacement(point);
+        if (moved) QueuePlacement();
     }
 
     internal void ResetPlacement()
@@ -131,7 +158,8 @@ public partial class MainWindow
     private static void SavePlacement(PixelPoint point)
     {
         var settings = AppServices.Settings;
-        if (settings.MainWindowLeft == point.X && settings.MainWindowTop == point.Y) return;
+        if (settings.ImportedDock == null && settings.MainWindowLeft == point.X && settings.MainWindowTop == point.Y) return;
+        settings.ImportedDock = null;
         settings.MainWindowLeft = point.X;
         settings.MainWindowTop = point.Y;
         AppServices.SaveSettings();
@@ -153,7 +181,8 @@ public partial class MainWindow
         return x * x + y * y;
     });
 
-    private Screen? PlacementScreen() => _dragScreen ?? (SavedAnchor() is { } p ? ScreenFor(p) : Screens.Primary);
+    private Screen? PlacementScreen() => _dragScreen ?? (SavedAnchor() is { } p ? ScreenFor(p) :
+        AppServices.Settings.ImportedDock is { MonitorIndex: >= 0 } dock && dock.MonitorIndex < Screens.All.Count ? Screens.All[dock.MonitorIndex] : Screens.Primary);
     private double DpiFor(Screen screen) => IsVisible && RenderScaling > 0 && Screens.ScreenFromWindow(this)?.Bounds == screen.Bounds ? RenderScaling : screen.Scaling;
 
     private void UpdatePlacementBudget(Screen? screen)
@@ -181,33 +210,61 @@ public partial class MainWindow
         anchor is { } p ? Math.Clamp(p.X, work.X, Math.Max(work.X, work.Right - island.Width)) : work.X + Math.Max(0, work.Width - island.Width) / 2,
         anchor is { } q ? Math.Clamp(q.Y, work.Y, Math.Max(work.Y, work.Bottom - island.Height)) : work.Y);
 
+    private PixelPoint ReminderAnchor(PixelRect area, PixelPoint saved, PixelRect reminder)
+    {
+        var size = ClassroomReturnSize;
+        var end = IslandBackground.PointToScreen(new Point(size.Width, size.Height));
+        var classroom = new PixelSize(Math.Max(1, end.X - reminder.X), Math.Max(1, end.Y - reminder.Y));
+        var resting = ClampIsland(area, classroom, saved);
+        var x = resting.X == area.X ? area.X :
+            resting.X + classroom.Width == area.Right ? area.Right - reminder.Width :
+            resting.X + (classroom.Width - reminder.Width) / 2;
+        var y = resting.Y + classroom.Height == area.Bottom ? area.Bottom - reminder.Height : resting.Y;
+        return new PixelPoint(x, y);
+    }
+
     private void EnforcePlacement()
     {
         if (!IsVisible || _closed || GetIslandScreenRect() is not { } island || PlacementScreen() is not { } screen) return;
-        var target = ClampIsland(screen.WorkingArea, island.Size, _dragAnchor ?? SavedAnchor());
+        var area = screen.WorkingArea;
+        var anchor = _dragAnchor ?? SavedAnchor();
+        if (_dragAnchor is null && _showingNotification && anchor is { } saved)
+            anchor = ReminderAnchor(area, saved, island);
+        else if (!anchor.HasValue && AppServices.Settings.ImportedDock is { } d)
+        {
+            var width = Math.Max(0, area.Width - island.Width);
+            var x = area.X + ((d.Anchor % 3) switch { 0 => 0, 2 => width, _ => width / 2 });
+            var y = d.Anchor >= 3 ? area.Y + Math.Max(0, area.Height - island.Height) : area.Y;
+            anchor = new(x + Math.Clamp(d.OffsetX, -area.Width, area.Width), y + Math.Clamp(d.OffsetY, -area.Height, area.Height));
+        }
+        var target = ClampIsland(area, island.Size, anchor);
+        if (GetEditToolbarScreenRect() is { } toolbar)
+        {
+            var editor = island.Union(toolbar);
+            var islandOffset = island.Position - editor.Position;
+            target = ClampIsland(area, editor.Size, target - islandOffset) + islandOffset;
+        }
         var offset = island.Position - Position;
         var origin = new PixelPoint(target.X - offset.X, target.Y - offset.Y);
-        if (Position != origin) Position = origin;
+        if (Position != origin) { Position = origin; _lastHoverPoint = null; }
         UpdateInputRegion(new PixelRect(offset, island.Size));
+    }
+
+    private PixelRect? GetEditToolbarScreenRect()
+    {
+        if (!_editMode || !EditBarHost.IsVisible || EditBarHost.Bounds.Width <= 0 || EditBarHost.Bounds.Height <= 0) return null;
+        var start = EditBarHost.PointToScreen(default);
+        var end = EditBarHost.PointToScreen(new Point(EditBarHost.Bounds.Width, EditBarHost.Bounds.Height));
+        return new PixelRect(start.X, start.Y, Math.Max(1, end.X - start.X), Math.Max(1, end.Y - start.Y));
     }
 
     private void UpdateInputRegion(PixelRect island)
     {
-        if (_hwnd == 0) return;
-        if (AppServices.Settings.IsClickThrough && !_editMode)
-        {
-            if (_inputRegion != null) { WindowsOverlay.SetInputRegion(_hwnd, null, 0, null, 0); _inputRegion = null; }
-            return;
-        }
-        PixelRect? toolbar = null;
-        if (_editMode && EditBarHost.IsVisible && EditBarHost.Bounds.Width > 0)
-        {
-            var start = EditBarHost.PointToScreen(default) - Position;
-            var end = EditBarHost.PointToScreen(new Point(EditBarHost.Bounds.Width, EditBarHost.Bounds.Height)) - Position;
-            toolbar = new PixelRect(start.X, start.Y, Math.Max(1, end.X - start.X), Math.Max(1, end.Y - start.Y));
-        }
+        if (_hwnd == 0 || PassesPointerThrough) return;
+        PixelRect? toolbar = GetEditToolbarScreenRect() is { } bar ? new PixelRect(bar.Position - Position, bar.Size) : null;
         var scale = Math.Clamp(ReminderScale, .4, 5) * RenderScaling;
-        var region = (Island: island, Radius: (int)Math.Round(CiPalette.IslandCornerRadius * scale), Toolbar: toolbar, ToolRadius: (int)Math.Round(12 * scale));
+        var radius = Math.Min(Math.Min(island.Width, island.Height) / 2, (int)Math.Round(IslandBackground.CornerRadius.TopLeft * scale));
+        var region = (Island: island, Radius: radius, Toolbar: toolbar, ToolRadius: (int)Math.Round(12 * scale));
         if (_inputRegion == region) return;
         if (WindowsOverlay.SetInputRegion(_hwnd, region.Island, region.Radius, region.Toolbar, region.ToolRadius)) _inputRegion = region;
     }

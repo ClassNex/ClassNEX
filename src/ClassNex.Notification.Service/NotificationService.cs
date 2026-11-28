@@ -5,6 +5,7 @@ namespace ClassNex.Services;
 
 public sealed class NotificationService : INotificationService, INotificationPublisher, IDisposable
 {
+    private static readonly TimeSpan PreparingPreviewLimit = TimeSpan.FromSeconds(23);
     private readonly Dictionary<string, INotificationSurface> _channels;
     private readonly Func<AppSettings> _settings;
     private readonly ITimeService _time;
@@ -15,9 +16,11 @@ public sealed class NotificationService : INotificationService, INotificationPub
     private readonly Dictionary<string, DateTimeOffset> _seen = new(StringComparer.Ordinal);
     private readonly ClassroomReminders _classroom = new();
     private ITimer? _timer;
-    private bool _running, _disposed, _hasOverlay;
-    private NotificationRequest? _active;
-    private DateTimeOffset _overlayAt, _end, _nextScheduleCheck;
+    private bool _running, _disposed, _hasOverlay, _previewHasOverlayDeadline;
+    private NotificationRequest? _active, _preview;
+    private NotificationOverlayPlayback? _overlayPlayback;
+    private DateTimeOffset _end, _nextScheduleCheck;
+    private long _presentationStart;
     private int _lastSeconds = -1;
 
     public NotificationService(INotificationSurface surface, Func<AppSettings> settings, ITimeService time, IScheduleService schedule,
@@ -112,7 +115,7 @@ public sealed class NotificationService : INotificationService, INotificationPub
             if (_seen.Count >= 256) _seen.Remove(_seen.MinBy(item => item.Value).Key);
         }
         _seen[request.Id] = request.ExpiresAt;
-        if (_active is not null && _active.Priority < request.Priority) Finish();
+        if (_active is not null && (ReferenceEquals(_active, _preview) || _active.Priority < request.Priority)) Finish();
         return true;
     }
 
@@ -144,8 +147,11 @@ public sealed class NotificationService : INotificationService, INotificationPub
                 if (now >= _nextScheduleCheck)
                 {
                     var day = _time.GetTodaySummary(_schedule.Profile, now.DateTime);
-                    _classroom.Evaluate(day, settings, now, request => Enqueue(request, now));
+                    var dismissal = day.Next is null && settings.Notification.IsAfterSchoolNotificationEnabled
+                        ? ClassroomReminders.DismissalTime(day, settings.TimeLayout) : null;
+                    _classroom.Evaluate(day, settings, now, dismissal, request => Enqueue(request, now));
                     _nextScheduleCheck = now.AddSeconds(30);
+                    if (dismissal is { } end) CheckAt(now, end - now.TimeOfDay);
                     if (day.Current is { } current) CheckAt(now, current.End - now.TimeOfDay);
                     if (day.Next is { } next)
                     {
@@ -187,7 +193,9 @@ public sealed class NotificationService : INotificationService, INotificationPub
             var currentChannel = _active?.Channel ?? "dispatch";
             try
             {
-                if (_active != null && (now >= _end || !_channels[_active.Channel].IsAvailable)) Finish();
+                if (_active is { } playing && (now >= _end ||
+                    (PreviewLimitFor(playing) is { } cap && _clock.GetElapsedTime(_presentationStart) >= cap) ||
+                    !_channels[playing.Channel].IsAvailable)) Finish();
                 if (_active == null)
                 {
                     if (_queue.Take(now) is not { } next) return;
@@ -197,21 +205,24 @@ public sealed class NotificationService : INotificationService, INotificationPub
                     _active = next;
                     _hasOverlay = false;
                     _lastSeconds = -1;
-                    var duration = next.ExpiresAt - now < next.Duration ? next.ExpiresAt - now : next.Duration;
+                    _presentationStart = _clock.GetTimestamp();
+                    var duration = Min(next.ExpiresAt - now, next.Duration);
                     _end = now + duration;
-                    _overlayAt = now + (next.MaskDuration < duration ? next.MaskDuration : duration);
-                    surface.ShowMask(next.Mask, next.LeftGlyph, next.RightGlyph, _settings().AllowNotificationEffect, duration);
+                    var visibleFor = PreviewLimitFor(next) is { } limit ? Min(duration, limit) : duration;
+                    surface.ShowMask(next.Mask, next.LeftGlyph, next.RightGlyph, _settings().AllowNotificationEffect, visibleFor);
                 }
-                if (_active is not { Overlay: { } overlay } request || now < _overlayAt) return;
+                if (_active is not { Overlay: { } overlay } request ||
+                    (!_hasOverlay && _clock.GetElapsedTime(_presentationStart) < request.MaskDuration)) return;
                 var channel = _channels[request.Channel];
-                var seconds = overlay.CountdownTo is { } target ? (int)Math.Clamp(Math.Ceiling((target - now).TotalSeconds), 0, int.MaxValue) : -1;
+                var preparing = IsPreparingPresentation(request);
+                var seconds = overlay.CountdownTo is { } target ? CountdownSeconds(target - now, preparing) : -1;
                 if (!_hasOverlay)
                 {
                     _hasOverlay = true;
-                    channel.ShowOverlay(seconds >= 0 ? $"距上课还剩 {seconds} 秒" : overlay.Caption, overlay.Subject, overlay.Teacher,
-                        overlay.Time, overlay.Prefix, overlay.Message, overlay.Vertical, _end - now);
+                    _overlayPlayback = new(_clock, now, _end - now, preparing ? overlay.CountdownTo : null);
+                    channel.ShowOverlay(overlay, seconds >= 0 ? seconds : null, _overlayPlayback.Duration, _overlayPlayback);
                 }
-                else if (seconds >= 0 && seconds != _lastSeconds) channel.UpdateCountdown($"距上课还剩 {seconds} 秒");
+                else if (seconds >= 0 && seconds != _lastSeconds) channel.UpdateCountdown(seconds);
                 _lastSeconds = seconds;
                 return;
             }
@@ -223,6 +234,20 @@ public sealed class NotificationService : INotificationService, INotificationPub
         }
     }
 
+    private bool IsPreparingPresentation(NotificationRequest request) =>
+        request.Id.StartsWith(ClassroomReminders.PreparingPrefix, StringComparison.Ordinal) ||
+        (ReferenceEquals(request, _preview) && _previewHasOverlayDeadline);
+
+    private TimeSpan? PreviewLimitFor(NotificationRequest request) =>
+        ReferenceEquals(request, _preview) && _previewHasOverlayDeadline
+            ? (request.Overlay?.CountdownTo is null ? request.Duration : PreparingPreviewLimit) : null;
+
+    private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
+
+    private static int CountdownSeconds(TimeSpan remaining, bool preparing) =>
+        (int)Math.Clamp(preparing ? Math.Round(remaining.TotalSeconds, MidpointRounding.AwayFromZero) :
+            Math.Ceiling(remaining.TotalSeconds), 0, int.MaxValue);
+
     private void ArmTimer(DateTimeOffset now)
     {
         if (!_running) return;
@@ -230,21 +255,32 @@ public sealed class NotificationService : INotificationService, INotificationPub
         if (_active is not null)
         {
             if (_end < due) due = _end;
-            if (!_hasOverlay && _active.Overlay != null && _overlayAt < due) due = _overlayAt;
-            if (_hasOverlay && _active.Overlay?.CountdownTo is { } target)
+            if (_hasOverlay && _lastSeconds > 0 && _active.Overlay?.CountdownTo is { } target)
             {
-                var next = target - TimeSpan.FromSeconds(Math.Max(0, _lastSeconds - 1));
+                var next = IsPreparingPresentation(_active)
+                    ? target - TimeSpan.FromSeconds(_lastSeconds - 0.5) + TimeSpan.FromTicks(1)
+                    : target - TimeSpan.FromSeconds(_lastSeconds - 1);
                 if (next > now && next < due) due = next;
             }
         }
         var delay = due - _clock.GetLocalNow();
+        if (_active is { } request)
+        {
+            var elapsed = _clock.GetElapsedTime(_presentationStart);
+            if (!_hasOverlay && request.Overlay is not null) delay = Min(delay, request.MaskDuration - elapsed);
+            if (PreviewLimitFor(request) is { } cap) delay = Min(delay, cap - elapsed);
+        }
         _timer?.Change(delay < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : delay, Timeout.InfiniteTimeSpan);
     }
 
     private void Finish()
     {
         if (_active is not { } active) return;
+        _overlayPlayback?.Stop();
+        _overlayPlayback = null;
         _active = null;
+        _preview = null;
+        _previewHasOverlayDeadline = false;
         try { _channels[active.Channel].Hide(); } catch (Exception ex) { Report(active.Channel, ex); }
     }
 
@@ -255,27 +291,46 @@ public sealed class NotificationService : INotificationService, INotificationPub
     }
 
     private static string PreviewId => "preview/" + Guid.NewGuid().ToString("N");
-    private void Preview(Func<DateTimeOffset, NotificationRequest> create)
+    private void Preview(Func<DateTimeOffset, NotificationRequest> create, bool hasOverlayDeadline = false)
     {
         lock (_gate)
         {
             if (!_running || !_settings().AllowNotification) return;
-            Finish();
-            Publish(create(_clock.GetLocalNow()));
+            Tick();
+            if (_active is not null && !ReferenceEquals(_active, _preview)) return;
+            var now = _clock.GetLocalNow();
+            var request = create(now);
+            if (!Enqueue(request, now)) return;
+            _preview = request;
+            _previewHasOverlayDeadline = hasOverlayDeadline;
+            Dispatch(now);
+            ArmTimer(now);
         }
     }
 
     public void DebugTriggerClassPreparing() => Preview(now =>
     {
         var day = _time.GetTodaySummary(_schedule.Profile, now.DateTime);
-        return ClassroomReminders.Preparing(now, _settings().Notification, day.Next ?? day.Slots.FirstOrDefault() ?? ClassroomReminders.SampleCourse(now),
-            day.Next is { } next ? next.Start - now.TimeOfDay : TimeSpan.FromMinutes(1), PreviewId);
-    });
+        if (day.Next is null && !day.IsEmpty)
+        {
+            var duration = TimeSpan.FromSeconds(3);
+            return new(PreviewId, day.IsFinished ? "今天的课程已结束" : "当前是今天最后一节课", now + duration, duration, duration, NotificationPriority.Low);
+        }
+        var options = _settings().Notification;
+        var next = day.Next ?? ClassroomReminders.SampleCourse(now, TimeSpan.FromMinutes(Math.Clamp(options.ClassOnBreakReminderMinutes, 1, 60)));
+        return ClassroomReminders.Preparing(now, options, next, next.Start - now.TimeOfDay, PreviewId);
+    }, hasOverlayDeadline: true);
 
     public void DebugTriggerClassOn() => Preview(now => ClassroomReminders.ClassOn(now, _settings().Notification, PreviewId));
 
-    public void DebugTriggerClassOff() => Preview(now => ClassroomReminders.ClassOff(now, _settings().Notification,
-        _time.GetTodaySummary(_schedule.Profile, now.DateTime).Next ?? ClassroomReminders.SampleCourse(now), now.TimeOfDay, PreviewId));
+    public void DebugTriggerClassOff() => Preview(now =>
+    {
+        var day = _time.GetTodaySummary(_schedule.Profile, now.DateTime);
+        var start = day.Current?.End ?? day.Slots.LastOrDefault(slot => slot.End <= now.TimeOfDay)?.End ?? now.TimeOfDay;
+        return ClassroomReminders.ClassOff(now, _settings().Notification, day.IsEmpty ? ClassroomReminders.SampleCourse(now) : day.Next, start, PreviewId, day, _settings().TimeLayout);
+    });
+
+    public void DebugTriggerAfterSchool() => Preview(now => ClassroomReminders.AfterSchool(now, _settings().Notification, PreviewId));
 
     public void DebugTriggerTestNotification() => Preview(now => new(PreviewId, "测试提醒", now.AddSeconds(8), TimeSpan.FromMilliseconds(1200),
         TimeSpan.FromSeconds(8), Overlay: new("这是一条测试提醒", "通知系统工作正常", "", now.ToString("HH:mm"))));

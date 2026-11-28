@@ -3,6 +3,10 @@ namespace ClassNex.Models;
 /// <summary>单设备集控状态；应用远端设置时须保留该设备原有的绑定信息。</summary>
 public sealed class CentralManagementSettings
 {
+    /// <summary>Transient short code visible only on the initiating device until claimed or expired.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string PairingCode { get; set; } = "";
+
     /// <summary>是否参与当前设备的集控同步。</summary>
     public bool IsEnabled { get; set; }
 
@@ -20,6 +24,9 @@ public sealed class CentralManagementSettings
 
     /// <summary>本机已应用的班级配置修订号。</summary>
     public long AppliedRevision { get; set; }
+
+    /// <summary>最近一次同步冲突留下的本机草稿文件名，不上传给班级。</summary>
+    public string? LastConflictDraft { get; set; }
 
     /// <summary>最近完成同步的时间，未同步时为空。</summary>
     public DateTime? LastSyncTime { get; set; }

@@ -6,6 +6,7 @@ using ClassNex.Models;
 using ClassNex.Services;
 
 const string SessionCookie = "classnex_central_session";
+const string BrowserAccountHeader = "X-ClassNex-Account";
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
@@ -33,11 +34,22 @@ using var auth = new CentralAuthService(
     publicBaseUrl);
 
 var loginStates = new ConcurrentDictionary<string, PendingLogin>();
+var publicPath = new Uri(auth.PublicBaseUrl).AbsolutePath.TrimEnd('/');
+if (publicPath.Length != 0) app.UsePathBase(publicPath);
+CookieOptions LoginCookie(HttpContext context) => new()
+{
+    HttpOnly = true,
+    SameSite = SameSiteMode.Lax,
+    Secure = auth.PublicBaseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || IsHttps(context),
+    Path = publicPath + "/auth/callback",
+};
+static string LoginCookieName(string state) => "classnex_central_login_" + state;
+app.MapPairing(store, GetBrowserUserAsync, publicBaseUrl);
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
-app.MapGet("/auth/login", () =>
+app.MapGet("/auth/login", (HttpContext context) =>
 {
     foreach (var expired in loginStates.Where(item =>
                  item.Value.ExpiresAt <= DateTimeOffset.UtcNow))
@@ -50,34 +62,38 @@ app.MapGet("/auth/login", () =>
         .TrimEnd('=')
         .Replace('+', '-')
         .Replace('/', '_');
-    loginStates[state] = new PendingLogin(
+    var proof = CreateToken();
+    var pending = new PendingLogin(
         DateTimeOffset.UtcNow.AddMinutes(10),
         verifier,
-        auth.PublicBaseUrl + "/auth/callback");
-    return Results.Redirect(auth.BuildLoginUrl(
-        state,
-        challenge,
-        loginStates[state].RedirectUri));
+        auth.PublicBaseUrl + "/auth/callback",
+        SHA256.HashData(Encoding.ASCII.GetBytes(proof)));
+    loginStates[state] = pending;
+    var options = LoginCookie(context);
+    options.Expires = pending.ExpiresAt;
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Cookies.Append(LoginCookieName(state), proof, options);
+    return Results.Redirect(auth.BuildLoginUrl(state, challenge, pending.RedirectUri));
 });
 
 app.MapGet("/auth/callback", async (
     string? code,
     string? state,
     string? error,
-    string? error_description,
     HttpResponse response) =>
 {
-    if (!string.IsNullOrWhiteSpace(error))
-        return Results.BadRequest(
-            "登录未完成：" + (error_description ?? error));
+    response.Headers.CacheControl = "no-store";
+    response.Headers["Referrer-Policy"] = "no-referrer";
+    if (state is not { Length: 64 } || !loginStates.TryGetValue(state, out var pending) ||
+        !response.HttpContext.Request.Cookies.TryGetValue(LoginCookieName(state), out var proof) || proof.Length != 64 ||
+        !CryptographicOperations.FixedTimeEquals(pending.BrowserProofHash, SHA256.HashData(Encoding.ASCII.GetBytes(proof))) ||
+        !loginStates.TryRemove(state, out _))
+        return Results.BadRequest("请在发起登录的浏览器中完成授权，或返回集控中心重新登录。");
 
-    if (string.IsNullOrWhiteSpace(code) ||
-        string.IsNullOrWhiteSpace(state) ||
-        !loginStates.TryRemove(state, out var pending) ||
-        pending.ExpiresAt <= DateTimeOffset.UtcNow)
-    {
-        return Results.BadRequest("登录状态已失效，请重新登录");
-    }
+    response.Cookies.Delete(LoginCookieName(state), LoginCookie(response.HttpContext));
+    if (pending.ExpiresAt <= DateTimeOffset.UtcNow) return Results.BadRequest("登录状态已过期，请重新登录。");
+    if (!string.IsNullOrEmpty(error)) return Results.BadRequest("未完成账户授权，可返回集控中心重试。");
+    if (string.IsNullOrWhiteSpace(code)) return Results.BadRequest("账户服务未返回授权结果，请重新登录。");
 
     CentralUser? user;
     try
@@ -104,7 +120,7 @@ app.MapGet("/auth/callback", async (
     {
         HttpOnly = true,
         SameSite = SameSiteMode.Lax,
-        Secure = IsHttps(response.HttpContext),
+        Secure = auth.PublicBaseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || IsHttps(response.HttpContext),
         Expires = DateTimeOffset.UtcNow.AddDays(7),
         Path = "/",
     });
@@ -121,8 +137,13 @@ app.MapGet("/auth/logout", async (HttpRequest request, HttpResponse response) =>
 
 app.MapGet("/api/v1/auth/me", async (HttpRequest request) =>
 {
+    request.HttpContext.Response.Headers.CacheControl = "no-store";
     var user = await GetCurrentUserAsync(request);
-    return user is null ? Results.Unauthorized() : Results.Json(user);
+    return user is null ? Results.Unauthorized() : Results.Json(new
+    {
+        user.Subject, user.Name, user.Email, user.PreferredUsername, user.Picture, user.Organization,
+        AccountKey = auth.BrowserAccountKey(user)
+    });
 });
 
 app.MapGet("/api/v1/auth/profile", async (HttpRequest request) =>
@@ -261,18 +282,15 @@ app.MapPut("/api/v1/classes/{classId}/timetable", async (
 
     try
     {
-        var record = await store.GetClassAsync(classId, user.Subject);
-        if (record is null)
-            return Results.NotFound();
-
         var updated = await store.UpdateClassAsync(
             classId,
             user.Subject,
-            record.SettingsJson,
-            CsesCodec.Serialize(profile),
-            "由集控中心更新课程表");
+            null,
+            CsesCodec.SerializeWorkingProfile(profile),
+            "由集控中心更新课程表", ReadEditRevision(request));
         return updated is null ? Results.NotFound() : Results.Json(ToDetail(updated));
     }
+    catch (CentralEditConflict ex) { return Results.Conflict(new { message = ex.Message }); }
     catch (Exception ex)
     {
         return Results.BadRequest(new { message = ex.Message });
@@ -293,11 +311,12 @@ app.MapPut("/api/v1/classes/{classId}", async (
         var record = await store.UpdateClassAsync(
             classId,
             user.Subject,
-            update.SettingsJson ?? "",
-            update.TimetableYaml ?? "",
-            update.Message ?? "");
+            update.SettingsJson,
+            update.TimetableYaml,
+            update.Message ?? "", ReadEditRevision(request));
         return record is null ? Results.NotFound() : Results.Json(ToDetail(record));
     }
+    catch (CentralEditConflict ex) { return Results.Conflict(new { message = ex.Message }); }
     catch (Exception ex)
     {
         return Results.BadRequest(new { message = ex.Message });
@@ -315,18 +334,16 @@ app.MapPut("/api/v1/classes/{classId}/settings", async (
 
     try
     {
-        var record = await store.GetClassAsync(classId, user.Subject);
-        if (record is null)
-            return Results.NotFound();
-
+        if (string.IsNullOrWhiteSpace(update.SettingsJson)) return Results.BadRequest(new { message = "缺少课堂设置" });
         var updated = await store.UpdateClassAsync(
             classId,
             user.Subject,
             update.SettingsJson,
-            record.TimetableYaml,
-            "由集控中心更新客户端设置");
+            null,
+            "由集控中心更新客户端设置", ReadEditRevision(request));
         return updated is null ? Results.NotFound() : Results.Json(ToDetail(updated));
     }
+    catch (CentralEditConflict ex) { return Results.Conflict(new { message = ex.Message }); }
     catch (Exception ex)
     {
         return Results.BadRequest(new { message = ex.Message });
@@ -349,11 +366,11 @@ app.MapGet("/api/v1/client/assignment", async (
     string clientId,
     HttpRequest request) =>
 {
-    var user = await GetCurrentUserAsync(request);
-    if (user is null)
+    var owner = await DeviceOwnerAsync(request, clientId);
+    if (owner is null)
         return Results.Unauthorized();
 
-    var assignment = await store.GetClientAssignmentAsync(clientId, user.Subject);
+    var assignment = await store.GetClientAssignmentAsync(clientId, owner);
     if (assignment is null)
         return Results.NoContent();
 
@@ -365,20 +382,20 @@ app.MapGet("/api/v1/client/assignment", async (
         record.SettingsJson,
         record.TimetableYaml,
         record.Message,
-        record.UpdatedAt));
+        record.UpdatedAt) { SupportsResourceEdits = true });
 });
 
 app.MapPost("/api/v1/client/report", async (
     CentralReportRequest report,
     HttpRequest request) =>
 {
-    var user = await GetCurrentUserAsync(request);
-    if (user is null)
+    var owner = await DeviceOwnerAsync(request, report.ClientId);
+    if (owner is null)
         return Results.Unauthorized();
 
     try
     {
-        return await store.ReportDeviceAsync(user.Subject, report)
+        return await store.ReportDeviceAsync(owner, report)
             ? Results.Ok()
             : Results.NotFound();
     }
@@ -392,13 +409,13 @@ app.MapPost("/api/v1/client/publish", async (
     CentralClientPublishRequest publish,
     HttpRequest request) =>
 {
-    var user = await GetCurrentUserAsync(request);
-    if (user is null)
+    var owner = await DeviceOwnerAsync(request, publish.ClientId);
+    if (owner is null)
         return Results.Unauthorized();
 
     try
     {
-        var revision = await store.PublishDeviceConfigAsync(user.Subject, publish);
+        var revision = await store.PublishDeviceConfigAsync(owner, publish);
         return revision is null
             ? Results.NotFound(new { message = "本设备尚未分配班级" })
             : Results.Json(revision);
@@ -409,6 +426,19 @@ app.MapPost("/api/v1/client/publish", async (
     }
 });
 
+app.MapPost("/api/v1/client/changes", async (CentralResourceEdit edit, HttpRequest request) =>
+{
+    var owner = await DeviceOwnerAsync(request, edit.ClientId);
+    if (owner is null) return Results.Unauthorized();
+    try
+    {
+        var updated = await store.PublishEditAsync(owner, edit);
+        return updated == null ? Results.NotFound() : Results.Json(updated);
+    }
+    catch (CentralEditConflict ex) { return Results.Conflict(new { message = ex.Message }); }
+    catch (Exception ex) when (ex is ArgumentException or InvalidDataException or System.Text.Json.JsonException or YamlDotNet.Core.YamlException) { return Results.BadRequest(new { message = ex.Message }); }
+});
+
 Console.WriteLine("ClassNEX Central");
 Console.WriteLine($"Casdoor: {casdoorUrl}");
 Console.WriteLine($"Public URL: {publicBaseUrl}");
@@ -416,13 +446,35 @@ Console.WriteLine($"State file: {Path.Combine(dataDirectory, "central-state.json
 
 app.Run();
 
+static long? ReadEditRevision(HttpRequest request)
+{
+    if (!request.Headers.TryGetValue("If-Match", out var value)) return null;
+    var tag = value.ToString().Trim();
+    if (tag.Length >= 3 && tag[0] == '"' && tag[^1] == '"' && long.TryParse(tag.AsSpan(1, tag.Length - 2), System.Globalization.NumberStyles.None,
+        System.Globalization.CultureInfo.InvariantCulture, out var revision)) return revision;
+    throw new ArgumentException("无效的班级基准修订。");
+}
+
+async Task<CentralUser?> GetBrowserUserAsync(HttpRequest request)
+{
+    if (!request.Cookies.TryGetValue(SessionCookie, out var id) || await sessionStore.GetAsync(id) is not { } user)
+        return null;
+    var expected = request.Headers.TryGetValue(BrowserAccountHeader, out var key) ? key.ToString() : null;
+    return auth.MatchesBrowserAccount(user, expected) ? user : null;
+}
+
+async Task<string?> DeviceOwnerAsync(HttpRequest request, string id)
+{
+    if (string.IsNullOrWhiteSpace(id) || id.Length > 128) return null;
+    if (CentralStore.IsPairingId(id)) return (await store.DeviceIdentityAsync(id, PairingRoutes.DeviceKey(request), DateTimeOffset.UtcNow)).Owner;
+    return (await GetCurrentUserAsync(request))?.Subject;
+}
+
 async Task<CentralUser?> GetCurrentUserAsync(HttpRequest request)
 {
-    if (request.Cookies.TryGetValue(SessionCookie, out var sessionId) &&
-        await sessionStore.GetAsync(sessionId) is { } sessionUser)
-    {
+    if (await GetBrowserUserAsync(request) is { } sessionUser)
         return sessionUser;
-    }
+    if (request.Headers.ContainsKey(BrowserAccountHeader)) return null;
 
     var header = request.Headers.Authorization.ToString();
     if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
@@ -452,7 +504,8 @@ static CentralClassDetail ToDetail(CentralClassRecord record) => new(
 public sealed record PendingLogin(
     DateTimeOffset ExpiresAt,
     string CodeVerifier,
-    string RedirectUri);
+    string RedirectUri,
+    byte[] BrowserProofHash);
 
 public sealed record CentralClassDetail(
     string ClassId,

@@ -17,7 +17,7 @@ public sealed partial class NativeSettingsWindow : Window
 
     private static readonly Destination[] Destinations =
     [
-        new("home", "主页", "\uE80F", ""), new("basic", "通用", "\uE713", "启动方式、课堂偏好与本地档案。"),
+        new("home", "主页", "\uE80F", ""), new("basic", "通用", "\uE713", "启动方式、运行恢复和学期安排。"),
         new("widgets", "组件与主界面", "\uECA5", "调整桌面课表的内容、顺序和窗口行为。"),
         new("notification", "通知服务", "\uEA8F", "管理课堂提醒的时机和内容。"), new("account", "账户", "\uE77B", "ClassNEX ID 与浏览器登录。"),
         new("plugins", "插件市场", "\uE74C", "管理安装在这台电脑上的插件。"), new("central", "集控与自动化", "\uE968", "连接设备，查看课表与设置的同步状态。"),
@@ -25,13 +25,13 @@ public sealed partial class NativeSettingsWindow : Window
         new("privacy", "隐私与安全性", "\uE72E", "查看本地数据和联网功能的使用方式。"), new("update", "更新", "\uE895", "查看已安装版本及公开发布记录。"),
         new("about", "关于", "\uE946", ""),
         new("startup", "启动与托盘", "\uE7E8", "开机自启、启动画面、URL 协议和托盘菜单。", "basic"),
-        new("schedule", "课表与档案", "\uE787", "单周起始日、今日课表和本机课程档案。", "basic"),
         new("runtime", "运行与恢复", "\uE9D9", "教学安全模式和发生异常时的处理方式。", "basic"),
         new("widget-layout", "组件布局", "\uECA5", "编辑桌面布局，添加、移除和排列组件。", "widgets"),
         new("appearance", "外观与主题", "\uE790", "主题、透明度、字号和桌面课表缩放。", "widgets"),
         new("window", "窗口行为", "\uE737", "排列方向、窗口置顶、鼠标穿透和移入淡化。", "widgets"),
-        new("reminder-rules", "课堂提醒规则", "\uE823", "设置课前准备、上课和下课的提醒时间与文字。", "notification"),
-        new("reminder-display", "提醒显示", "\uEA8F", "允许课堂提醒、显示效果、次要提醒和教师姓名。", "notification"),
+        new("reminder-rules", "上下课提醒", "\uE823", "课前准备、上课和课间休息。", "notification"),
+        new("reminder-after-school", "放学提醒", "\uE7EE", "在最后一节课或其后的课间结束时提醒。", "notification"),
+        new("reminder-display", "提醒方式", "\uE9E9", "视觉强调、提醒铃声和课程信息。", "notification"),
         new("nex-assistant", "课堂助手", "\uE8BD", "打开对话、设置默认权限和自定义提示词。", "nex"),
         new("nex-wake", "唤醒方式", "\uE720", "语音唤醒、侧边唤醒条和麦克风诊断。", "nex"),
         new("privacy-storage", "本机数据", "\uE8B7", "打开课表、应用设置和运行日志所在目录。", "privacy"),
@@ -44,6 +44,8 @@ public sealed partial class NativeSettingsWindow : Window
     private readonly NavigationView _navigation = new();
     private readonly AutoSuggestBox _search = new() { PlaceholderText = "查找设置" };
     private readonly Grid _shell = new();
+    private string? _appliedAccent;
+    private ResourceDictionary? _accentPalette;
     private readonly TitleBar _titleBar = new() { Title = "ClassNEX", Subtitle = "应用设置", IsBackButtonVisible = true, IsPaneToggleButtonVisible = true };
     private readonly Dictionary<string, NavigationViewItem> _items = [];
     private readonly List<Action<AppSettings>> _bindings = [];
@@ -52,10 +54,10 @@ public sealed partial class NativeSettingsWindow : Window
     private readonly List<Action> _fieldCommits = [];
     private readonly Dictionary<string, double> _scrollPositions = [];
     private readonly UISettings _motion = new();
-    private readonly StackPanel _identityLabels = new() { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _identityLabels = new() { Spacing = 2, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _identityName = Text("");
     private readonly TextBlock _identityEmail = Text("", "CaptionTextBlockStyle");
-    private readonly PersonPicture _identityPhoto = new() { Width = 40, Height = 40 };
+    private readonly PersonPicture _identityPhoto = new() { Width = 30, Height = 30 };
     private readonly Button _identityButton = new();
     private readonly Button _searchCompact = new();
     private Action? _refreshIdentity;
@@ -63,6 +65,8 @@ public sealed partial class NativeSettingsWindow : Window
     private UIElement? _pageHeading;
     private string? _requestedTarget;
     private long _navigationTicket;
+    private Action? _cancelFocusWait;
+    private bool _widePaneOpen = true;
     private bool _refreshing, _closed;
     private int _versionClicks;
     private StackPanel _body = null!;
@@ -76,7 +80,7 @@ public sealed partial class NativeSettingsWindow : Window
         ExtendsContentIntoTitleBar = true;
         _titleBar.RightHeader = CreateOptionsMenu();
         _titleBar.BackRequested += (_, _) => Back();
-        _titleBar.PaneToggleRequested += (_, _) => _navigation.IsPaneOpen = !_navigation.IsPaneOpen;
+        _titleBar.PaneToggleRequested += (_, _) => SetPaneFromUser(!_navigation.IsPaneOpen);
         _shell.RowDefinitions.Add(new() { Height = GridLength.Auto });
         _shell.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         _shell.Children.Add(_titleBar);
@@ -86,10 +90,19 @@ public sealed partial class NativeSettingsWindow : Window
         _navigation.IsTitleBarAutoPaddingEnabled = false;
         _navigation.IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed;
         _navigation.IsPaneToggleButtonVisible = false;
-        _navigation.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
+        _navigation.PaneDisplayMode = NavigationViewPaneDisplayMode.Auto;
         _navigation.CompactModeThresholdWidth = 0;
         _navigation.ExpandedModeThresholdWidth = 840;
         _navigation.OpenPaneLength = 260;
+        _navigation.DisplayModeChanged += (_, args) =>
+        {
+            if (args.DisplayMode != NavigationViewDisplayMode.Expanded) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_closed && _navigation.DisplayMode == NavigationViewDisplayMode.Expanded && _navigation.IsPaneOpen != _widePaneOpen)
+                    _navigation.IsPaneOpen = _widePaneOpen;
+            });
+        };
         _navigation.AlwaysShowHeader = false;
         BuildPane();
         ConfigureSurfaceResources();
@@ -141,30 +154,25 @@ public sealed partial class NativeSettingsWindow : Window
         SetTitleBar(_titleBar);
         ConfigureShellWindow();
         ObserveSystemEffects();
-        bool? wide = null;
-        void SetPane(double width)
-        {
-            var expanded = width >= _navigation.ExpandedModeThresholdWidth;
-            if (expanded == wide) return;
-            wide = expanded;
-            _navigation.PaneDisplayMode = expanded ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact;
-            _navigation.IsPaneOpen = expanded;
-        }
-        SetPane(AppWindow.Size.Width / (Math.Max(96, GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this))) / 96d));
-        _shell.SizeChanged += (_, args) => { if (args.NewSize.Width > 0) SetPane(args.NewSize.Width); };
         RefreshSettings();
         Activated += (_, _) => { if (!_closed && _page is null) NavigateTo("home"); };
-        Closed += (_, _) => { CommitInputs(); _closed = true; StopObservingSystemEffects(); SetHomeClock(false); LeavePageServices(); _bindings.Clear(); _targets.Clear(); _fieldCommits.Clear(); };
+        Closed += (_, _) => { CommitInputs(); _closed = true; _cancelFocusWait?.Invoke(); _cancelFocusWait = null; StopObservingSystemEffects(); SetHomeClock(false); LeavePageServices(); _bindings.Clear(); _targets.Clear(); _fieldCommits.Clear(); };
     }
 
     public void NavigateTo(string key) => Navigate(key, null);
+
+    private void SetPaneFromUser(bool open)
+    {
+        if (_navigation.DisplayMode == NavigationViewDisplayMode.Expanded) _widePaneOpen = open;
+        _navigation.IsPaneOpen = open;
+    }
 
     private static string ResolveKey(string key) => key.Trim().ToLowerInvariant() switch
     {
         "overview" or "总览" or "设置主页" or "settings" => "home", "general" or "system" or "基本" => "basic",
         "system-startup" or "系统与启动" => "startup", "widget-settings" or "编辑主界面" => "widget-layout",
         "interface" => "appearance", "theme" => "appearance", "components" => "widgets", "plugin" => "plugins", "notifications" or "reminders" or "提醒通知" => "notification",
-        "ai" => "nex", "management" => "central", "profiles" or "profile" or "timetable" or "档案管理" or "课表与课程" => "schedule", "developer" or "调试" => "debug", "updates" => "update",
+        "ai" => "nex", "management" => "central", "schedule" or "profiles" or "profile" or "timetable" or "档案管理" or "课表与课程" or "课表与档案" => "profile", "developer" or "调试" => "debug", "updates" => "update",
         var value => Destinations.FirstOrDefault(d => d.Key == value || d.Title.Equals(value, StringComparison.OrdinalIgnoreCase))?.Key ?? "home"
     };
 
@@ -172,11 +180,19 @@ public sealed partial class NativeSettingsWindow : Window
     {
         if (_closed) return;
         key = ResolveKey(key);
+        if (key == "profile")
+        {
+            CommitInputs();
+            if (_navigation.DisplayMode == NavigationViewDisplayMode.Compact) _navigation.IsPaneOpen = false;
+            var tab = target switch { "ProfileInfo" => -1, "ProfileTimes" => 1, "ProfileSubjects" => 2, "ProfileSwap" => 3, _ => 0 };
+            DispatcherQueue.TryEnqueue(() => { if (!_closed) _bridge.Command(NativeSettingsKeys.ProfileTab(tab)); });
+            return;
+        }
         if (key == "debug" && !_bridge.ReadSettings().IsDebugOptionsEnabled) key = "about";
         _requestedTarget = target;
         if (CurrentPageKey == key)
         {
-            if (_navigation.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact) _navigation.IsPaneOpen = false;
+            if (_navigation.DisplayMode == NavigationViewDisplayMode.Compact) _navigation.IsPaneOpen = false;
             FocusDestination(target); _requestedTarget = null; return;
         }
         NavigationTransitionInfo transition = _page is null || !AnimationsEnabled ? new SuppressNavigationTransitionInfo()
@@ -209,10 +225,10 @@ public sealed partial class NativeSettingsWindow : Window
         _page = page;
         CurrentPageKey = key;
         _navigation.SelectedItem = _items[Destinations.Single(d => d.Key == key).Parent ?? key];
-        if (_navigation.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact) _navigation.IsPaneOpen = false;
+        if (_navigation.DisplayMode == NavigationViewDisplayMode.Compact) _navigation.IsPaneOpen = false;
         TrimBackStack();
         RenderPage();
-        SetHomeClock(key == "home");
+        if (key != "home") SetHomeClock(false);
         var restore = args.NavigationMode is NavigationMode.Back or NavigationMode.Forward && _scrollPositions.TryGetValue(key, out var offset) ? offset : 0;
         var target = _requestedTarget;
         if (target == null && args.NavigationMode == NavigationMode.Back && _targets.ContainsKey("Category_" + previous)) target = "Category_" + previous;
@@ -223,22 +239,44 @@ public sealed partial class NativeSettingsWindow : Window
     private void FocusDestination(string? target, double restore = 0)
     {
         var ticket = ++_navigationTicket;
+        _cancelFocusWait?.Invoke();
+        _cancelFocusWait = null;
         if (target != null && _detailOwners.TryGetValue(target, out var detail)) detail.IsExpanded = true;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        var element = target == null ? null : _targets.GetValueOrDefault(target);
+        var scroll = restore > 0 ? _page?.Content as ScrollViewer : null;
+        var destination = element ?? (FrameworkElement?)scroll ?? _pageHeading as FrameworkElement;
+        if (destination == null) return;
+
+        void Loaded(object sender, RoutedEventArgs args)
+        {
+            destination.Loaded -= Loaded;
+            if (_closed || ticket != _navigationTicket) return;
+            _cancelFocusWait = null;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Apply);
+        }
+
+        void Apply()
         {
             if (_closed || ticket != _navigationTicket) return;
-            if (target != null && _targets.TryGetValue(target, out var element))
+            if (!destination.IsLoaded)
+            {
+                destination.Loaded += Loaded;
+                _cancelFocusWait = () => destination.Loaded -= Loaded;
+                return;
+            }
+            if (element != null)
             {
                 element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
                 if (element.IsTabStop) element.Focus(FocusState.Programmatic);
             }
-            else if (restore > 0 && _page?.Content is ScrollViewer scroll)
+            else if (scroll != null)
             {
                 scroll.Focus(FocusState.Programmatic);
                 scroll.ChangeView(null, restore, null, true);
             }
-            else _pageHeading?.Focus(FocusState.Programmatic);
-        });
+            else destination.Focus(FocusState.Programmatic);
+        }
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Apply);
     }
 
     private void RenderPage()
@@ -251,17 +289,18 @@ public sealed partial class NativeSettingsWindow : Window
         _fieldCommits.Clear();
         var page = _page;
         var key = CurrentPageKey;
-        _body = new StackPanel { Spacing = key == "home" ? 12 : 4, Padding = new Thickness(28, 18, 28, 36), MaxWidth = 1080, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top };
-        var scroll = new ScrollViewer { Content = _body, HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top };
-        var body = _body;
-        bool? compact = null;
-        scroll.SizeChanged += (_, size) =>
+        _body = new StackPanel { Spacing = key == "home" ? 12 : 4, Padding = new Thickness(28, 18, 28, 36), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var scroll = new ScrollViewer { Content = _body, HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top };
+        scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportWidthProperty, static (sender, _) =>
         {
-            var next = size.NewSize.Width < 550;
-            if (next == compact) return;
-            compact = next;
-            body.Padding = next ? new Thickness(16, 12, 16, 24) : new Thickness(28, 18, 28, 36);
-        };
+            var viewport = (ScrollViewer)sender;
+            var width = viewport.ViewportWidth;
+            if (width <= 0 || viewport.Content is not StackPanel body || body.Width == width) return;
+            var compact = width < 550;
+            var inset = compact ? 16 : 28 + Math.Max(0, (width - 1080) / 2);
+            body.Width = width;
+            body.Padding = new Thickness(inset, compact ? 12 : 18, inset, compact ? 24 : 36);
+        });
         var info = Destinations.Single(d => d.Key == key);
         Identify(scroll, "Page_" + key, info.Title);
         page.Content = scroll;
@@ -269,14 +308,18 @@ public sealed partial class NativeSettingsWindow : Window
         switch (key)
         {
             case "home": HomePage(); break;
-            case "basic": case "widgets": case "notification": case "nex": case "privacy": CategoryList(info); break;
+            case "basic":
+                CategoryList(info); Section("学期");
+                Date("SemesterStart", "单周起始日期", s => new DateTimeOffset(s.SingleWeekStartTime.Date), (s, value) => { if (value.HasValue) s.SingleWeekStartTime = value.Value.Date; });
+                break;
+            case "widgets": case "nex": case "privacy": CategoryList(info); break;
+            case "notification": NotificationOverview(info); break;
             case "startup": StartupPage(); break;
             case "runtime": RuntimePage(); break;
             case "appearance": AppearancePage(); break;
             case "window": WindowPage(); break;
             case "widget-layout": WidgetLayoutPage(); break;
             case "plugins": PluginsPage(); break;
-            case "schedule": SchedulePage(); break;
             case "central": CentralPage(); break;
             case "privacy-storage": StoragePage(); break;
             case "privacy-services": PermissionsPage(); break;
@@ -284,6 +327,7 @@ public sealed partial class NativeSettingsWindow : Window
             case "nex-assistant": AssistantPage(); break;
             case "nex-wake": WakePage(); break;
             case "reminder-rules": ReminderRulesPage(); break;
+            case "reminder-after-school": AfterSchoolPage(); break;
             case "reminder-display": ReminderDisplayPage(); break;
             case "account": AccountPage(); break;
             case "about": AboutPage(); break;
@@ -307,6 +351,7 @@ public sealed partial class NativeSettingsWindow : Window
         try
         {
             var theme = settings.ThemeMode switch { "light" => ElementTheme.Light, "dark" => ElementTheme.Dark, _ => ElementTheme.Default };
+            ApplyAccent(settings.ThemeAccentColor);
             if (_shell.RequestedTheme != theme) _shell.RequestedTheme = theme;
             _refreshIdentity?.Invoke();
             foreach (var apply in _bindings) apply(settings);
@@ -323,6 +368,19 @@ public sealed partial class NativeSettingsWindow : Window
         RefreshSettings();
     }
 
+    private void ApplyAccent(string? text)
+    {
+        if (_appliedAccent == text) return;
+        _appliedAccent = text;
+        if (_accentPalette != null) { _shell.Resources.MergedDictionaries.Remove(_accentPalette); _accentPalette = null; }
+        if (text is not { Length: 7 or 9 } || text[0] != '#' || !uint.TryParse(text.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out var value)) return;
+        var accent = Windows.UI.Color.FromArgb(255, (byte)(value >> 16), (byte)(value >> 8), (byte)value);
+        _accentPalette = new ResourceDictionary();
+        _accentPalette.ThemeDictionaries.Add("Light", new ColorPaletteResources { Accent = accent });
+        _accentPalette.ThemeDictionaries.Add("Dark", new ColorPaletteResources { Accent = accent });
+        _shell.Resources.MergedDictionaries.Add(_accentPalette);
+    }
+
     private static void Identify(DependencyObject element, string id, string name)
     {
         AutomationProperties.SetAutomationId(element, id);
@@ -331,18 +389,21 @@ public sealed partial class NativeSettingsWindow : Window
 
     private sealed record SearchHit(string Title, string Key, string? Target = null)
     {
-        public string Label => Target is null ? Title : $"{Title} · {Destinations.Single(d => d.Key == Key).Title}";
+        public string Label => Target is null ? Title : $"{Title} · {(Key == "profile" ? "编辑档案" : Destinations.Single(d => d.Key == Key).Title)}";
     }
 
     private static readonly SearchHit[] SearchDetails =
     [
-        new("系统与启动", "startup", "RunAtStartup"), new("基本设置", "basic"), new("总览", "home"), new("开机自启", "startup", "RunAtStartup"), new("显示启动画面", "startup", "StartupSplash"), new("注册 URL 协议", "startup", "UrlProtocol"), new("托盘图标", "startup", "TrayMenu"), new("集控服务地址", "central", "CentralUrl"),
-        new("周课表", "schedule", "ProfileWeek"), new("时间表与课间", "schedule", "ProfileTimes"), new("档案管理", "schedule", "ProfileInfo"), new("临时调课", "schedule", "ProfileSwap"),
-        new("学期开始日期", "schedule", "SemesterStart"), new("单周起始日期", "schedule", "SemesterStart"), new("教学安全模式", "runtime", "TeachingSafeMode"), new("异常处理", "runtime", "CrashHandling"), new("主题（深色 / 浅色 / 系统）", "appearance", "Theme"),
+        new("系统与启动", "startup", "RunAtStartup"), new("基本设置", "basic"), new("总览", "home"), new("开机自启", "startup", "RunAtStartup"), new("显示启动画面", "startup", "StartupSplash"), new("注册 URL 协议", "startup", "UrlProtocol"), new("托盘图标", "startup", "TrayMenu"), new("设备配对码", "central", "CentralConnect"),
+        new("编辑课表", "profile", "ProfileWeek"), new("周课表", "profile", "ProfileWeek"), new("时间表与课间", "profile", "ProfileTimes"), new("档案管理", "profile", "ProfileInfo"), new("科目", "profile", "ProfileSubjects"), new("临时调课", "profile", "ProfileSwap"),
+        new("单周起始日期", "basic", "SemesterStart"), new("单双周设置", "basic", "SemesterStart"), new("教学安全模式", "runtime", "TeachingSafeMode"), new("异常处理", "runtime", "CrashHandling"), new("主题（深色 / 浅色 / 系统）", "appearance", "Theme"),
         new("主界面背景不透明度", "appearance", "Opacity"), new("全局字号缩放", "appearance", "FontScale"), new("主界面缩放", "appearance", "MainScale"),
         new("窗口置顶", "window", "Topmost"), new("鼠标穿透", "window", "ClickThrough"), new("组件库", "widget-layout", "WidgetLibrary"),
-        new("允许课堂提醒", "reminder-display", "Notifications"), new("课前准备提醒", "reminder-rules", "ClassPrepare"), new("下课前剩余分钟", "reminder-rules", "PrepareMinutes"),
-        new("上课提醒", "reminder-rules", "ClassOn"), new("下课提醒", "reminder-rules", "ClassOff"), new("科任老师", "reminder-display", "Teacher"),
+        new("允许课堂提醒", "notification", "Notifications"), new("课前准备提醒", "reminder-rules", "ClassPrepare"), new("课间剩余分钟", "reminder-rules", "PrepareMinutes"),
+        new("室外课程提前时间", "reminder-rules", "OutdoorSeconds"), new("上课提醒", "reminder-rules", "ClassOn"), new("下课提醒", "reminder-rules", "ClassOff"),
+        new("放学提示文字", "reminder-after-school", "AfterSchoolText"), new("启用放学提醒", "reminder-after-school", "AfterSchoolEnabled"), new("预览课堂提醒", "notification", "PreviewNotification"),
+        new("科任老师", "reminder-display", "Teacher"), new("次要提醒", "reminder-display", "MinorNotifications"), new("视觉强调", "reminder-display", "NotificationEffects"),
+        new("提醒铃声", "reminder-display", "ReminderSound"), new("铃声音量", "reminder-display", "ReminderVolume"), new("自定义铃声", "reminder-display", "ReminderSoundFile"),
         new("默认权限", "nex-assistant", "NexPermission"), new("语音唤醒", "nex-wake", "VoiceWake"), new("侧边唤醒条", "nex-wake", "EdgeBar"),
         new("运行日志", "privacy-storage", "PrivacyLogs"), new("浏览器登录", "account", "AccountAction"), new("版本", "about", "Version"), new("拉起测试提醒", "debug", "NotifyTest")
     ];

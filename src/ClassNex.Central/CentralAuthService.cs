@@ -10,7 +10,7 @@ namespace ClassNex.Central;
 public sealed class CentralAuthService : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 256 });
 
     public CentralAuthService(
@@ -36,6 +36,17 @@ public sealed class CentralAuthService : IDisposable
     public string ClientSecret { get; }
 
     public string PublicBaseUrl { get; }
+
+    internal string BrowserAccountKey(CentralUser user)
+    {
+        var issuer = user.Issuer?.TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(issuer) || issuer == CasdoorInternalUrl) issuer = CasdoorUrl;
+        return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new[] { CasdoorUrl, issuer, user.Subject, user.Organization ?? "" })));
+    }
+
+    internal bool MatchesBrowserAccount(CentralUser user, string? expected) =>
+        expected is null || string.Equals(expected, BrowserAccountKey(user), StringComparison.Ordinal);
 
     public string BuildLoginUrl(
         string state,
@@ -95,17 +106,7 @@ public sealed class CentralAuthService : IDisposable
             CasdoorInternalUrl + "/api/userinfo");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         using var response = await _http.SendAsync(request);
-        if (!response.IsSuccessStatusCode)
-        {
-            using var fallback = await _http.GetAsync(
-                CasdoorInternalUrl + "/api/userinfo?access_token=" +
-                Uri.EscapeDataString(accessToken));
-            if (!fallback.IsSuccessStatusCode)
-                return null;
-            return ParseUser(
-                await fallback.Content.ReadAsStringAsync(),
-                key);
-        }
+        if (!response.IsSuccessStatusCode) return null;
 
         return ParseUser(
             await response.Content.ReadAsStringAsync(),
@@ -129,7 +130,7 @@ public sealed class CentralAuthService : IDisposable
             subject,
             Get("name"),
             Get("email"),
-            Get("preferred_username"), Get("picture"));
+            Get("preferred_username"), Get("picture")) { Issuer = Get("iss"), Organization = Get("organization") };
         _cache.Set(key, user, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(2) });
         return user;
     }
@@ -142,4 +143,8 @@ public sealed record CentralUser(
     string Name,
     string Email,
     string PreferredUsername,
-    string Picture = "");
+    string Picture = "")
+{
+    public string Issuer { get; init; } = "";
+    public string Organization { get; init; } = "";
+}

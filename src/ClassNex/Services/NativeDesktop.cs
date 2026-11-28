@@ -14,12 +14,12 @@ internal sealed partial class NativeDesktop : IDisposable
     private readonly Views.MainWindow _overlay;
     internal NativeSettingsWindow? Settings => _settings;
 
-    private sealed record Applied(string Theme, bool Startup, bool Protocol, bool Voice, bool Edge, string Side)
+    private sealed record Applied(string Theme, string? Accent, bool Startup, bool Protocol, bool Voice, bool Edge, string Side)
     {
         public static Applied Read()
         {
             var s = AppServices.Settings;
-            return new(s.ThemeMode, s.RunAtStartup, s.RegisterUrlProtocol, s.IsNexVoiceWakeEnabled, s.IsNexEdgeBarEnabled, s.NexEdgeBarSide);
+            return new(s.ThemeMode, s.ThemeAccentColor, s.RunAtStartup, s.RegisterUrlProtocol, s.IsNexVoiceWakeEnabled, s.IsNexEdgeBarEnabled, s.NexEdgeBarSide);
         }
     }
 
@@ -67,7 +67,7 @@ internal sealed partial class NativeDesktop : IDisposable
         var picker = new FileOpenPicker();
         picker.FileTypeFilter.Add(".yaml");
         picker.FileTypeFilter.Add(".yml");
-        if (_settings is null && !_overlay.IsVisible) OpenSettings("schedule");
+        if (_settings is null && !_overlay.IsVisible) OpenSettings("home");
         var owner = _settings is { } settings ? WinRT.Interop.WindowNative.GetWindowHandle(settings) : _overlay.TryGetPlatformHandle()?.Handle ?? 0;
         if (owner == 0) return;
         WinRT.Interop.InitializeWithWindow.Initialize(picker, owner);
@@ -76,8 +76,9 @@ internal sealed partial class NativeDesktop : IDisposable
 
     private OverlaySnapshot ReadOverlay()
     {
-        var now = DateTime.Now;
+        var now = AppServices.ClassroomNow;
         var today = AppServices.Day.Read(now);
-        return new(now, today, AppServices.Time.GetCountdownText(today.Slots, now.TimeOfDay), AppServices.Schedule.Profile.Schedules.Count > 0);
+        return new(now, today, AppServices.Time.GetCountdownText(today.Slots, now.TimeOfDay),
+            AppServices.Schedule.Profile.IsTimetableConfigured(DateOnly.FromDateTime(now)));
     }
 }
