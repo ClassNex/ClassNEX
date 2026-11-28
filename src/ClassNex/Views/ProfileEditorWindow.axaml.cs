@@ -108,7 +108,9 @@ public partial class ProfileEditorWindow : AppWindow
         if (_effects is null) return;
         try { _allowMica = _effects.AdvancedEffectsEnabled && _accessibility?.HighContrast == false; }
         catch (System.Runtime.InteropServices.COMException) { _allowMica = false; }
-        TransparencyLevelHint = _allowMica ? [WindowTransparencyLevel.Mica, WindowTransparencyLevel.None] : [WindowTransparencyLevel.None];
+        TransparencyLevelHint = _allowMica
+            ? new[] { WindowTransparencyLevel.Mica, WindowTransparencyLevel.None }
+            : new[] { WindowTransparencyLevel.None };
         EditorShell.Classes.Set("mica", _allowMica && ActualTransparencyLevel == WindowTransparencyLevel.Mica);
     }
 

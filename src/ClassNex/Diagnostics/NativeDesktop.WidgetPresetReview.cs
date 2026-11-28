@@ -73,7 +73,7 @@ internal sealed partial class NativeDesktop
                 await Open("New", "new-preset");
                 await Act("type-new-preset-name", () => Name().Text = fresh);
                 await Answer(true, "create-new-preset");
-                await Check("new-preset-starts-with-date-clock-and-schedule", () => Selected(fresh) && SettingsService.Load().Widgets.Select(w => w.Type).SequenceEqual(["date", "clock", "schedule"]), 4000);
+                await Check("new-preset-starts-with-date-clock-and-schedule", () => Selected(fresh) && SettingsService.Load().Widgets.Select(w => w.Type).SequenceEqual(new[] { "date", "clock", "schedule" }), 4000);
                 await Open("Rename", "rename-preset");
                 await Act("type-new-preset-label", () => Name().Text = renamed);
                 await Answer(true, "confirm-preset-rename");
@@ -103,7 +103,7 @@ internal sealed partial class NativeDesktop
                 await Answer(true, "confirm-preset-recovery");
                 await Check("recovered-presets-retain-damaged-bytes-and-live-desktop", () => Selection().IsEnabled && Selected(original) && Selection().Items.Count == 1 &&
                     Notice().Severity == InfoBarSeverity.Success && Directory.GetFiles(SettingsService.DataDirectory, "WidgetLayoutPresets.json.*.bak").Any(p => File.ReadAllText(p) == damaged) &&
-                    SettingsService.Load().Widgets.Select(w => w.Type).SequenceEqual(["date", "clock", "schedule"]), 4000);
+                    SettingsService.Load().Widgets.Select(w => w.Type).SequenceEqual(new[] { "date", "clock", "schedule" }), 4000);
             }
             finally
             {

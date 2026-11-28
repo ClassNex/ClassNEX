@@ -91,7 +91,7 @@ public partial class OobeWindow
             {
                 Title = L("选择 ClassIsland 程序", "Select ClassIsland"),
                 AllowMultiple = false,
-                FileTypeFilter = [new FilePickerFileType("ClassIsland.exe") { Patterns = ["*.exe"] }],
+                FileTypeFilter = new[] { new FilePickerFileType("ClassIsland.exe") { Patterns = new[] { "*.exe" } } },
             });
             if (!_closed && files.Count != 0)
             {

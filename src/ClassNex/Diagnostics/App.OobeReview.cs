@@ -18,7 +18,7 @@ public partial class App
     {
         if (Current is not App app || !ReferenceEquals(guide, app._oobeWindow) || app._trayIcon is null) return false;
         app.EnsureTrayMenu();
-        return app._trayMenu!.GetVisualDescendants().OfType<Button>().Select(AutomationProperties.GetName).SequenceEqual(["继续首次设置", "退出"]);
+        return app._trayMenu!.GetVisualDescendants().OfType<Button>().Select(AutomationProperties.GetName).SequenceEqual(new[] { "继续首次设置", "退出" });
     }
 
     internal static bool ReviewHiddenClassroomTray(MainWindow classroom)

@@ -51,7 +51,7 @@ internal sealed partial class NativeDesktop
                     Find<Grid>(Page, "Row_WidgetAdd_text") is { CanDrag: true } && Find<TextBox>(Page, "WidgetText") == null, 4000);
                 await Act("add-text-component", () => Click("WidgetAdd_text"));
                 await Check("new-widget-selected-in-place", () => List() is { Items.Count: 3, SelectedIndex: 2 } && Frame.BackStackDepth == depth &&
-                    Find<TextBox>(Page, "WidgetText") is { } field && Shown(field) && SettingsService.Load().Widgets.Select(w => w.Type).SequenceEqual(["clock", "text", "text"]), 4000);
+                    Find<TextBox>(Page, "WidgetText") is { } field && Shown(field) && SettingsService.Load().Widgets.Select(w => w.Type).SequenceEqual(new[] { "clock", "text", "text" }), 4000);
                 await Act("edit-new-text-only", () =>
                 {
                     var field = Need<TextBox>(Page, "WidgetText"); field.Focus(FocusState.Keyboard); field.Text = note;
