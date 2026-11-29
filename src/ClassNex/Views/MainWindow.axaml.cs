@@ -202,12 +202,10 @@ public partial class MainWindow : Window
 
         IslandBackground.Background = CiPalette.IslandSurfaceBrush();
         IslandBackground.BoxShadow = CiPalette.IslandShadow();
-        IslandSheen.Background = NexSheen.Background = CiPalette.IslandSheenBrush();
         NexPanel.Background = IslandBackground.Background;
         IslandBackground.Opacity = _nexPanelActive ? 0 : Math.Clamp(s.BackgroundOpacity, 0, 1);
         var radius = ClassroomCornerRadius;
         IslandBackground.CornerRadius = NexPanel.CornerRadius = new CornerRadius(radius);
-        IslandSheen.CornerRadius = NexSheen.CornerRadius = new CornerRadius(Math.Max(0, radius - 1));
         NotificationMaskBg.Fill = CiPalette.AccentBrush();
 
         if (!_showingNotification && !_nexPanelActive && _normalWidth > 0) SetIslandWidth(_normalWidth);

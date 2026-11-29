@@ -266,10 +266,10 @@ public partial class MainWindow
             {
                 Text = compact ? "＋" : "＋ 添加组件",
                 FontSize = compact ? 16 : 14,
-                Foreground = CiPalette.SakuraAccentBrush(),
+                Foreground = CiPalette.WidgetAccentBrush(),
             },
-            Background = CiPalette.SakuraAccentTint(0.14),
-            BorderBrush = CiPalette.SakuraAccentTint(0.3),
+            Background = CiPalette.WidgetAccentTint(0.14),
+            BorderBrush = CiPalette.WidgetAccentTint(0.3),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = compact ? new Thickness(10, 12) : new Thickness(10, 6),
@@ -329,7 +329,7 @@ public partial class MainWindow
         var done = new Button
         {
             Content = new TextBlock { Text = "✓ 完成", FontSize = 14, Foreground = CiPalette.OnAccentBrush() },
-            Background = CiPalette.SakuraAccentGradient(),
+            Background = CiPalette.WidgetAccentBrush(),
             BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12, 6),

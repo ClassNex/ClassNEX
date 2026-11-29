@@ -59,9 +59,7 @@
                                     Height="44"
                                     HorizontalAlignment="Center"
                                     CornerRadius="14"
-                                    BorderThickness="0">
-                                <Border x:Name="IslandSheen" CornerRadius="13" IsHitTestVisible="False"/>
-                            </Border>
+                                    BorderThickness="0"/>
 
                             <Border x:Name="CardContent"
                                     Margin="16,0"
@@ -103,14 +101,11 @@
                                 <Border.RenderTransform>
                                     <TranslateTransform/>
                                 </Border.RenderTransform>
-                                <Grid>
-                                    <Border x:Name="NexSheen" CornerRadius="13" IsHitTestVisible="False"/>
-                                    <TextBlock x:Name="NexPanelText"
-                                               Margin="18,0"
-                                               FontSize="17"
-                                               VerticalAlignment="Center"
-                                               TextTrimming="CharacterEllipsis"/>
-                                </Grid>
+                                <TextBlock x:Name="NexPanelText"
+                                           Margin="18,0"
+                                           FontSize="17"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"/>
                             </Border>
 
                             <Border x:Name="NotificationMaskShadow" ZIndex="1" IsHitTestVisible="False" HorizontalAlignment="Center"

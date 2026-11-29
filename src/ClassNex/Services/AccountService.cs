@@ -237,25 +237,21 @@ public static partial class AccountService
                     else _receivedError = error == "access_denied" ? "已取消浏览器授权。" : "账户服务未完成授权，请重新登录。";
                 }
             }
-            var html = valid && hasCode
-                ? """
-                  <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-                  <meta name="viewport" content="width=device-width,initial-scale=1">
-                  <title>ClassNEX 授权完成</title>
-                  <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#fdf7f9;color:#24171d;font-family:"Microsoft YaHei UI",sans-serif}.card{width:min(420px,calc(100% - 40px));padding:36px;border:1px solid #efd8e1;border-radius:20px;background:#fff;text-align:center;box-shadow:0 20px 60px #7f455315}h1{font-size:24px;margin:0 0 12px}p{line-height:1.7;margin:0;color:#705764}.mark{width:56px;height:56px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:#ffe7ef;color:#d95c7c;font-size:28px}</style>
-                  </head><body><main class="card"><div class="mark">✓</div><h1>浏览器授权完成</h1>
-                  <p>正在把账户信息同步到 ClassNEX，请稍候并返回应用。</p>
-                  </main></body></html>
-                  """
-                : """
-                  <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-                  <meta name="viewport" content="width=device-width,initial-scale=1">
-                  <title>ClassNEX 授权未完成</title>
-                  <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#fdf7f9;color:#24171d;font-family:"Microsoft YaHei UI",sans-serif}.card{width:min(420px,calc(100% - 40px));padding:36px;border:1px solid #efd8e1;border-radius:20px;background:#fff;text-align:center;box-shadow:0 20px 60px #7f455315}h1{font-size:24px;margin:0 0 12px}p{line-height:1.7;margin:0;color:#705764}.mark{width:56px;height:56px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:#ffe7ef;color:#d95c7c;font-size:28px}</style>
-                  </head><body><main class="card"><div class="mark">!</div><h1>授权未完成</h1>
-                  <p>没有收到有效的登录结果，请返回 ClassNEX 重新发起登录。</p>
-                  </main></body></html>
-                  """;
+            var success = valid && hasCode;
+            var title = success ? "浏览器授权完成" : "授权未完成";
+            var message = success ? "正在把账户信息同步到 ClassNEX，请稍候并返回应用。" : "没有收到有效的登录结果，请返回 ClassNEX 重新发起登录。";
+            var html = $$"""
+                <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+                <meta name="viewport" content="width=device-width,initial-scale=1">
+                <title>ClassNEX · {{title}}</title>
+                <style>
+                :root{color-scheme:light dark;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}
+                body{margin:0;min-height:100vh;display:grid;place-items:center;background:Canvas;color:CanvasText}
+                main{box-sizing:border-box;width:min(420px,calc(100% - 40px));padding:32px;border:1px solid GrayText;border-radius:12px;text-align:center}
+                h1{font-size:24px;margin:12px 0}p{line-height:1.7;margin:0}.mark{font-size:28px;color:AccentColor}
+                </style></head><body><main><span class="mark" aria-hidden="true">{{(success ? "✓" : "!")}}</span>
+                <h1>{{title}}</h1><p>{{message}}</p></main></body></html>
+                """;
 
             var bytes = Encoding.UTF8.GetBytes(html);
             context.Response.StatusCode = valid ? 200 : 400;

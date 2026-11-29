@@ -1,6 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:controls="using:ClassNex.Controls"
         x:Class="ClassNex.Views.NexGlowWindow"
         Title="NEX 跑马灯"
         Width="1" Height="1"
@@ -13,9 +12,7 @@
         CanResize="False">
 
     <Grid x:Name="Root">
-        <controls:NexGlowControl x:Name="Glow"
-                                 HorizontalAlignment="Stretch"
-                                 VerticalAlignment="Stretch"
-                                 IsHitTestVisible="False"/>
+        <Border Margin="2" CornerRadius="10" BorderThickness="3"
+                BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" IsHitTestVisible="False"/>
     </Grid>
 </Window>

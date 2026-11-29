@@ -37,7 +37,7 @@ public sealed class DateWidget : WidgetBase
             Width = 3,
             Height = 19,
             CornerRadius = new CornerRadius(1.5),
-            Background = CiPalette.SakuraAccentBrush(),
+            Background = CiPalette.WidgetAccentBrush(),
             VerticalAlignment = VerticalAlignment.Center,
         };
 

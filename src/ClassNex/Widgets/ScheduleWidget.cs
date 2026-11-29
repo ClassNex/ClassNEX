@@ -207,7 +207,7 @@ public sealed class ScheduleWidget : WidgetBase
             Children =
             {
                 Text("尚未导入课程", Size(13.5), White(0.74)),
-                Text("前往导入 ›", Size(13.5), CiPalette.SakuraAccentBrush()),
+                Text("前往导入 ›", Size(13.5), CiPalette.WidgetAccentBrush()),
             },
         };
 
@@ -353,14 +353,14 @@ public sealed class ScheduleWidget : WidgetBase
         {
             Height = 2,
             CornerRadius = new CornerRadius(1),
-            Background = CiPalette.SakuraAccentTint(0.16),
+            Background = CiPalette.WidgetAccentTint(0.16),
         };
 
         var fill = new Border
         {
             Height = 2,
             CornerRadius = new CornerRadius(1),
-            Background = CiPalette.SakuraAccentGradient(),
+            Background = CiPalette.WidgetAccentBrush(),
             HorizontalAlignment = HorizontalAlignment.Left,
             Width = 0,
         };
@@ -383,8 +383,8 @@ public sealed class ScheduleWidget : WidgetBase
 
         var mask = new Border
         {
-            Background = CiPalette.SakuraAccentTint(isBreak ? 0.12 : 0.18),
-            BorderBrush = CiPalette.SakuraAccentTint(isBreak ? 0.30 : 0.46),
+            Background = CiPalette.WidgetAccentTint(isBreak ? 0.12 : 0.18),
+            BorderBrush = CiPalette.WidgetAccentTint(isBreak ? 0.30 : 0.46),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Height = 36,
@@ -404,7 +404,7 @@ public sealed class ScheduleWidget : WidgetBase
 
         var pill = new Border
         {
-            Background = CiPalette.SakuraAccentGradient(),
+            Background = CiPalette.WidgetAccentBrush(),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(8, 1),
             Height = 20,

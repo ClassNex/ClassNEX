@@ -37,7 +37,7 @@ public sealed class CountdownWidget : WidgetBase
                 _ => $"{name} 已过 {-days} 天",
             };
 
-            _text.Foreground = Config.UseCountdownAccent ? CiPalette.SakuraAccentBrush() : White();
+            _text.Foreground = Config.UseCountdownAccent ? CiPalette.WidgetAccentBrush() : White();
         }
         else
         {

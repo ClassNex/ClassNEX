@@ -21,7 +21,7 @@ public sealed class NextClassWidget : WidgetBase
         {
             Width = 6,
             Height = 6,
-            Fill = CiPalette.SakuraAccentBrush(),
+            Fill = CiPalette.WidgetAccentBrush(),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 7, 0),
         };

@@ -9,7 +9,7 @@ public partial class NexGlowWindow : Window
 {
     private readonly Stopwatch _clock = new();
     private readonly Action<TimeSpan> _drawFrame;
-    private double _phaseStart, _phaseFrom, _nextDraw;
+    private double _phaseStart, _phaseFrom;
     private bool _closing, _closed, _framePending;
     private const double FullOpacity = .98;
 
@@ -40,14 +40,11 @@ public partial class NexGlowWindow : Window
         _closing = false;
         _phaseFrom = Root.Opacity;
         _phaseStart = _clock.Elapsed.TotalSeconds;
-        Glow.DrawPetals = DesktopMotion.IsEnabled;
-        if (!Glow.DrawPetals)
+        if (!DesktopMotion.IsEnabled)
         {
-            Glow.Intensity = .65;
             Root.Opacity = FullOpacity;
             return;
         }
-        Glow.Intensity = 1;
         QueueFrame();
     }
 
@@ -76,15 +73,9 @@ public partial class NexGlowWindow : Window
         var duration = _closing ? DesktopMotion.Exit : DesktopMotion.Enter;
         var progress = Math.Clamp((now - _phaseStart) / duration.TotalSeconds, 0, 1);
         if (_closing && progress >= 1) { Close(); return; }
-        if (now >= _nextDraw)
-        {
-            var eased = (_closing ? DesktopMotion.ExitEase : DesktopMotion.EnterEase).Ease(progress);
-            Root.Opacity = _phaseFrom + ((_closing ? 0 : FullOpacity) - _phaseFrom) * eased;
-            Glow.Time = now;
-            const double interval = 1d / 60;
-            _nextDraw += (Math.Floor((now - _nextDraw) / interval) + 1) * interval;
-        }
-        QueueFrame();
+        var eased = (_closing ? DesktopMotion.ExitEase : DesktopMotion.EnterEase).Ease(progress);
+        Root.Opacity = _phaseFrom + ((_closing ? 0 : FullOpacity) - _phaseFrom) * eased;
+        if (progress < 1) QueueFrame();
     }
 
     public void UpdateWindowPos(Avalonia.Platform.Screen screen, double scale, bool useWorkingArea)

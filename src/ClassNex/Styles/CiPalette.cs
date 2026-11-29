@@ -92,133 +92,26 @@ public static partial class CiPalette
 
     public static IBrush AccentTint(double opacity) => WithOpacity(AccentBrush(), opacity);
 
-    public static readonly Color SakuraAccent = Color.Parse("#D95C7C");
+    public static IBrush WidgetAccentBrush() =>
+        AppServices.Settings.ThemeAccentColor is { } value && Color.TryParse(value, out var accent)
+            ? new SolidColorBrush(accent) : AccentBrush();
 
-    public static readonly Color SakuraAccentDark = Color.Parse("#F08AA3");
+    public static IBrush WidgetAccentTint(double opacity) => WithOpacity(WidgetAccentBrush(), opacity);
 
-    private static IBrush? ImportedAccent() => AppServices.Settings.ThemeAccentColor switch
-    {
-        "system" => AccentBrush(),
-        { } text when Color.TryParse(text, out var color) => new SolidColorBrush(color),
-        _ => null
-    };
-
-    public static IBrush SakuraAccentBrush() => ImportedAccent() ?? new SolidColorBrush(IsDarkTheme() ? SakuraAccentDark : SakuraAccent);
-
-    public static IBrush SakuraAccentTint(double opacity) =>
-        WithOpacity(SakuraAccentBrush(), opacity);
-
-    public static IBrush SakuraAccentGradient()
-    {
-        if (ImportedAccent() is { } accent) return accent;
-        var dark = IsDarkTheme();
-
-        return new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop(dark ? Color.Parse("#E56E8F") : Color.Parse("#D94F74"), 0),
-                new GradientStop(dark ? Color.Parse("#FFA5BA") : Color.Parse("#F08AA3"), 1),
-            },
-        };
-    }
-
-    public static IBrush IslandSurfaceBrush()
-    {
-        if (AppServices.Settings.OverlayBackgroundColor is { } text && Color.TryParse(text, out var color)) return new SolidColorBrush(color);
-        var dark = IsDarkTheme();
-        var brush = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-        };
-
-        if (dark)
-        {
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#2A1722"), 0));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#3A1E2C"), 0.38));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#4A2434"), 0.72));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#562B3D"), 1));
-        }
-        else
-        {
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#FFFDFE"), 0));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#FFF4F8"), 0.36));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#FFE6EF"), 0.72));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#FFD8E6"), 1));
-        }
-
-        return brush;
-    }
+    public static IBrush IslandSurfaceBrush() =>
+        AppServices.Settings.OverlayBackgroundColor is { } value && Color.TryParse(value, out var background)
+            ? new SolidColorBrush(background) : SurfaceBrush("ClassNexCanvasBrush", 1);
 
     public static IBrush ChipSurfaceBrush() =>
         IsDarkTheme()
             ? new SolidColorBrush(Colors.White, 0.075)
             : new SolidColorBrush(Colors.White, 0.55);
 
-    public static IBrush ChipBorderBrush() =>
-        WithOpacity(SakuraAccentBrush(), IsDarkTheme() ? 0.20 : 0.16);
+    public static IBrush ChipBorderBrush() => IslandBorderBrush();
 
-    public static IBrush IslandSheenBrush()
-    {
-        if (AppServices.Settings.OverlayBackgroundColor is not null) return Brushes.Transparent;
-        var dark = IsDarkTheme();
+    public static BoxShadows IslandShadow() => IsDarkTheme()
+        ? BoxShadows.Parse("0 10 30 2 #55000000") : BoxShadows.Parse("0 12 30 2 #33000000");
 
-        return new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop(dark ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF), 0),
-                new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.52),
-                new GradientStop(dark ? Color.FromArgb(0x1A, 0xF0, 0x8A, 0xA3) : Color.FromArgb(0x12, 0xD9, 0x5C, 0x7C), 1),
-            },
-        };
-    }
-
-    public static BoxShadows IslandShadow() =>
-        IsDarkTheme()
-            ? BoxShadows.Parse("0 10 30 2 #55000000")
-            : BoxShadows.Parse("0 12 30 2 #33C05A7E");
-
-    public static IBrush SettingsSurfaceBrush()
-    {
-        var brush = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-        };
-
-        if (IsDarkTheme())
-        {
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#1A1118"), 0));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#24151E"), 0.42));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#2B1824"), 0.78));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#321B28"), 1));
-        }
-        else
-        {
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#FFFCFD"), 0));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#FFF4F9"), 0.38));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#FFEAF3"), 0.76));
-            brush.GradientStops.Add(new GradientStop(Color.Parse("#FFE0EC"), 1));
-        }
-
-        return brush;
-    }
-
-    
-    
-    
-    
-    
-    
-    
-    
-    
     public static IBrush CurrentLessonMaskBrush()
     {
         
@@ -255,7 +148,7 @@ public static partial class CiPalette
     {
         return IsDarkTheme()
             ? new SolidColorBrush(Colors.White, 0.14)
-            : WithOpacity(SakuraAccentBrush(), 0.12);
+            : WithOpacity(PrimaryTextBrush(), 0.08);
     }
 
     
@@ -269,7 +162,7 @@ public static partial class CiPalette
         var dark = IsDarkTheme();
         return dark
             ? new SolidColorBrush(Colors.White, 0.14)
-            : WithOpacity(SakuraAccentBrush(), 0.16);
+            : WithOpacity(PrimaryTextBrush(), 0.12);
     }
 
     
@@ -303,31 +196,8 @@ public static partial class CiPalette
     
     
     
-    public static IBrush IslandBorderBrush()
-    {
-        var dark = IsDarkTheme();
+    public static IBrush IslandBorderBrush() => SurfaceBrush("ClassNexOutlineBrush");
 
-        
-        var top = dark ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF);
-        var bottom = dark ? Color.FromArgb(0x2E, 0xF0, 0x8A, 0xA3) : Color.FromArgb(0x4C, 0xD9, 0x5C, 0x7C);
-
-        return new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop(top, 0.33),
-                new GradientStop(bottom, 1.0),
-            },
-        };
-    }
-
-    
-    
-    
-    
-    
     public static IBrush SelectionBrush()
     {
         if (TryResource("SystemControlHighlightListAccentMediumLowBrush", out var brush))

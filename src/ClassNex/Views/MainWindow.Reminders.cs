@@ -210,7 +210,6 @@ public partial class MainWindow
     private void ApplyNotificationBackdrop(bool active)
     {
         UpdateClassroomSurface();
-        IslandSheen.IsVisible = !active;
         var reminderRadius = new CornerRadius(ClassroomReminderRadius);
         NotificationMask.CornerRadius = NotificationMaskShadow.CornerRadius = NotificationOverlay.CornerRadius = reminderRadius;
         IslandBackground.CornerRadius = active ? reminderRadius : new CornerRadius(ClassroomCornerRadius);

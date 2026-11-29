@@ -2,7 +2,6 @@
 using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Threading;
-using ClassNex.Controls;
 using ClassNex.Services;
 using ClassNex.Styles;
 using ClassNex.Views;
@@ -87,7 +86,7 @@ public partial class App
     private static async Task ReviewWakeVisualAsync(Action<bool, string> check)
     {
         var glow = new NexGlowWindow { Width = 240, Height = 100, Topmost = false };
-        var drawing = glow.FindControl<NexGlowControl>("Glow")!;
+        var indicator = glow.FindControl<Grid>("Root")!;
         var stops = 0;
         glow.Stopped += () => stops++;
         static async Task Until(Func<bool> done)
@@ -102,18 +101,19 @@ public partial class App
             glow.Start(); glow.Start();
             if (DesktopMotion.IsEnabled)
             {
-                await Until(() => drawing.Time > .05);
-                var timeBefore = drawing.Time;
-                glow.StopGlow(); glow.Start();
-                await Task.Delay(2 * DesktopMotion.Enter);
-                check(glow.IsRunning && glow.IsVisible && drawing.Time > timeBefore && stops == 0,
-                    "A renewed wake during dismissal reuses the visible surface and its running clock");
+                await Until(() => indicator.Opacity > .97);
+                glow.StopGlow();
+                await Until(() => indicator.Opacity < .97);
+                glow.Start();
+                await Until(() => indicator.Opacity > .97);
+                check(glow.IsRunning && glow.IsVisible && stops == 0,
+                    "A renewed wake during dismissal restores the same listening indicator");
             }
             else
             {
                 await Task.Delay(125);
-                check(glow.IsRunning && !drawing.DrawPetals && drawing.Time == 0,
-                    "Reduced motion shows the listening state with no moving petals or redraw clock");
+                check(glow.IsRunning && indicator.Opacity > .97,
+                    "Reduced motion shows the static listening indicator");
             }
             glow.StopGlow(); glow.StopGlow();
             await Until(() => stops == 1);
