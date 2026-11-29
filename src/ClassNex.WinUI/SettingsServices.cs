@@ -42,7 +42,7 @@ public sealed partial class NativeSettingsWindow
                 group.Children.Add(Text("权限：" + (plugin.Permissions.Count == 0 ? "未声明" : string.Join("、", plugin.Permissions))));
                 var title = new StackPanel { Spacing = 2 };
                 title.Children.Add(Text($"{plugin.Name}　{plugin.Version}")); title.Children.Add(Text(plugin.Status, "CaptionTextBlockStyle"));
-                list.Children.Add(new Expander { Header = title, Content = group, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
+                list.Children.Add(Disclosure(title, group));
             }
         }
         async Task Change(Func<Task> operation)

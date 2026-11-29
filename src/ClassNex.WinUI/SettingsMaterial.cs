@@ -60,6 +60,7 @@ public sealed partial class NativeSettingsWindow
     private void ObserveSystemEffects()
     {
         _surfaceDispatcher = DispatcherQueue;
+        _motion.AnimationsEnabledChanged += OnSystemEffectsChanged;
         _motion.AdvancedEffectsEnabledChanged += OnSystemEffectsChanged;
         _motion.ColorValuesChanged += OnSystemEffectsChanged;
         _windowTheme = ThemeSettings.CreateForWindowId(AppWindow.Id);
@@ -71,6 +72,7 @@ public sealed partial class NativeSettingsWindow
 
     private void StopObservingSystemEffects()
     {
+        _motion.AnimationsEnabledChanged -= OnSystemEffectsChanged;
         _motion.AdvancedEffectsEnabledChanged -= OnSystemEffectsChanged;
         _motion.ColorValuesChanged -= OnSystemEffectsChanged;
         if (_windowTheme is not null) _windowTheme.Changed -= OnSystemEffectsChanged;
@@ -87,6 +89,7 @@ public sealed partial class NativeSettingsWindow
     private void RefreshSystemEffects()
     {
         if (_closed) return;
+        if (!AnimationsEnabled) FinishDisclosureMotion?.Invoke();
         var contrast = HighContrast;
         var effects = _motion.AdvancedEffectsEnabled;
         var mica = MicaController.IsSupported();

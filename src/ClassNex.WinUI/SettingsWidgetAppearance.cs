@@ -16,8 +16,7 @@ public sealed partial class NativeSettingsWindow
         var body = new StackPanel { Spacing = 4 };
         var header = CardHeader("\uE790", "布局与外观", SettingCaption("调整这个组件的尺寸、留白和底色。"));
         header.Margin = new Thickness(0, 12, 0, 12);
-        var expander = Target("WidgetAppearance", "布局与外观", new Expander { Header = header, Content = body, MinHeight = SettingsCardHeight,
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
+        var expander = Target("WidgetAppearance", "布局与外观", Disclosure(header, body, SettingsCardHeight));
         var parent = _body;
         _body = body;
         try

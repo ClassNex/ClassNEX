@@ -144,7 +144,7 @@
             </Grid>
 
             <ScrollViewer x:Name="PageImport" IsVisible="False" Margin="56,50,48,8" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                <StackPanel MaxWidth="840" Margin="0,4,8,8" Spacing="14" VerticalAlignment="Center">
+                <StackPanel MaxWidth="840" Margin="0,4,8,8" Spacing="14" VerticalAlignment="Top">
                     <StackPanel Spacing="6" Margin="0,0,0,4">
                         <TextBlock x:Name="ImportTitle" Classes="OobeTitle" Text="从 ClassIsland 迁移"/>
                         <TextBlock x:Name="ImportBody" Classes="OobeBody" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
@@ -165,11 +165,11 @@
                             <ProgressBar x:Name="ImportProgress" Minimum="0" Maximum="100" Height="4" HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
                         </Border>
                         <TextBlock x:Name="ImportDetails" Grid.Row="2" Classes="MigrationDetail" IsVisible="False" Margin="0,4,0,0"/>
-                        <Expander x:Name="ImportNotes" Grid.Row="3" Margin="0,6,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsVisible="False" IsExpanded="False">
+                        <Expander x:Name="ImportNotes" Classes="layoutDisclosure" Grid.Row="3" Margin="0,6,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsVisible="False" IsExpanded="False">
                             <TextBlock x:Name="ImportNotesText" Classes="MigrationDetail"/>
                         </Expander>
                     </Grid>
-                    <Expander x:Name="ImportAdvanced" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsExpanded="False">
+                    <Expander x:Name="ImportAdvanced" Classes="layoutDisclosure" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsExpanded="False">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="0,3">
                             <StackPanel Spacing="4" VerticalAlignment="Center">
                                 <TextBlock x:Name="CleanupLabel" FontSize="15" TextWrapping="Wrap"/>

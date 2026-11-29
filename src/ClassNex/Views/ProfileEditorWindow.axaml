@@ -458,7 +458,7 @@
                                            Classes="muted" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
-                            <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="默认时间长度" Padding="10">
+                            <Expander Classes="layoutDisclosure" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="默认时间长度" Padding="10">
                                 <StackPanel Spacing="4">
                                     <Grid ColumnDefinitions="*,Auto">
                                         <TextBlock Text="上课" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0"/>

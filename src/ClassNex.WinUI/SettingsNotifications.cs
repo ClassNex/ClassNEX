@@ -119,8 +119,7 @@ public sealed partial class NativeSettingsWindow
         var summary = SettingCaption("");
         var header = CardHeader(glyph, title, summary);
         header.Margin = new Thickness(0, 12, 0, 12);
-        var expander = Target(id, title, new Expander { Header = header, Content = body, MinHeight = SettingsCardHeight,
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
+        var expander = Target(id, title, Disclosure(header, body, SettingsCardHeight));
         _bindings.Add(settings =>
         {
             var value = describe(settings);
