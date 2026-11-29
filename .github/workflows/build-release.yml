@@ -15,23 +15,25 @@ on:
 permissions:
   contents: read
 
-env:
-  GIT_AUTHOR_NAME: LingOfficial
-  GIT_AUTHOR_EMAIL: 203777411+LingOfficial@users.noreply.github.com
-  GIT_COMMITTER_NAME: LingOfficial
-  GIT_COMMITTER_EMAIL: 203777411+LingOfficial@users.noreply.github.com
+concurrency:
+  group: classnex-release-${{ inputs.release_tag || (github.event_name == 'push' && github.ref_name) || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   build:
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: windows-latest
     outputs:
       release_tag: ${{ steps.source.outputs.release_tag }}
       source_sha: ${{ steps.source.outputs.source_sha }}
+      layout: ${{ steps.layout.outputs.artifact-id }}
+      binaries: ${{ steps.binaries.outputs.artifact-id }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Select release source
         id: source
@@ -42,6 +44,7 @@ jobs:
           $tag = ''
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') {
             $tag = $env:GITHUB_REF_NAME
+            if ($tag -cnotmatch '\A26w[0-9]{2}[a-z]_Alpha\z') { throw 'Invalid Alpha release tag.' }
           } elseif ($env:REQUESTED_TAG) {
             if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $env:GITHUB_REF -cne 'refs/heads/main' -or $env:REQUESTED_TAG -cnotmatch '\A26w[0-9]{2}[a-z]_Alpha\z') { throw 'Recovery requires an existing Alpha tag and a dispatch from main.' }
             $tag = $env:REQUESTED_TAG
@@ -59,7 +62,7 @@ jobs:
           Write-Host "Building $source (release tag: $tag)"
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: '10.0.x'
 
@@ -95,64 +98,175 @@ jobs:
             Copy-Item -LiteralPath $source -Destination $licenses.FullName
           }
           [System.IO.File]::WriteAllText("$PWD\build\release\PackageType", "folder", (New-Object System.Text.UTF8Encoding($false)))
-          python tools\make_files_json.py build\release $ver 0
 
-      - name: Zip
+      - name: Package and check unsigned manual build
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
         shell: pwsh
         run: |
           $ver = $env:DESKTOP_VERSION
+          python -I tools/make_files_json.py build/release $ver 0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $out = "build\ClassNEX-$ver-Alpha-win-x64.zip"
           [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path 'build/release').Path, (Join-Path $PWD $out), [IO.Compression.CompressionLevel]::Optimal, $false)
-          "ZIP_PATH=$out" >> $env:GITHUB_ENV
+          python -I tools/verify_portable.py $out --release-version $ver
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $testName = "ClassNEX-$ver-UNSIGNED-test-only-win-x64.zip"
+          Rename-Item -LiteralPath $out -NewName $testName
+          "ZIP_PATH=build/$testName" >> $env:GITHUB_ENV
 
-      - name: Verify portable release ZIP
-        shell: pwsh
-        env:
-          REQUESTED_TAG: ${{ inputs.release_tag }}
-        run: |
-          if ($env:REQUESTED_TAG) {
-            git restore --source=$env:GITHUB_SHA --worktree -- tools/verify_portable.py
-            if ($LASTEXITCODE -ne 0) { throw 'Cannot load the release verifier from main.' }
-          }
-          python tools/verify_portable.py "$env:ZIP_PATH" --release-version "$env:DESKTOP_VERSION"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload unsigned build for testing only
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release-zip
+          name: unsigned-build-only-${{ github.run_attempt }}
           path: ${{ env.ZIP_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Transfer the two unsigned executables
+        id: binaries
+        if: steps.source.outputs.release_tag != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signing-input-${{ github.run_attempt }}
+          path: |
+            build/release/ClassNex.exe
+            build/release/app-${{ env.DESKTOP_VERSION }}-0/ClassNex.exe
+          if-no-files-found: error
+          retention-days: 35
+
+      - name: Transfer the rest of the portable layout
+        id: layout
+        if: steps.source.outputs.release_tag != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-input-${{ github.run_attempt }}
+          path: |
+            build/release/
+            !build/release/ClassNex.exe
+            !build/release/app-${{ env.DESKTOP_VERSION }}-0/ClassNex.exe
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 35
+
+  sign:
+    needs: build
+    if: github.repository == 'ClassNex/ClassNEX' && ((github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''))
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/sign-windows.yml
+    with:
+      source_sha: ${{ needs.build.outputs.source_sha }}
+      binaries: ${{ needs.build.outputs.binaries }}
+
+  package:
+    needs: [build, sign]
+    runs-on: windows-latest
+    outputs:
+      archive: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
+    env:
+      RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+      SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+      PUBLISHER: ${{ vars.WINDOWS_PUBLISHER_SUBJECT }}
+    steps:
+      - name: Load the approved tag or dispatch packaging policy
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.sign.outputs.policy_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore only the license texts from the built commit
+        shell: pwsh
+        run: |
+          git restore "--source=$env:SOURCE_SHA" --worktree -- LICENSE src/ClassNex/Assets/Fonts/lucide-LICENSE.txt src/ClassNex/Assets/Fonts/HarmonyOS-Sans-LICENSE.txt src/ClassNex/Assets/SettingsIcons/Fluent-LICENSE.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Missing licenses from the release commit.' }
+      - name: Retrieve the portable layout
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.layout }}
+          path: ${{ runner.temp }}/portable
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Ensure no unsigned executable or stale manifest was transferred
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'portable'
+          $ver = $env:RELEASE_TAG.Split('_')[0]
+          foreach ($path in 'files.json','ClassNex.exe',"app-$ver-0/ClassNex.exe") {
+            if (Test-Path -LiteralPath (Join-Path $root $path)) { throw "Unexpected file in portable layout: $path" }
+          }
+      - name: Add only the two signed executables
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.signed_binaries }}
+          path: ${{ runner.temp }}/portable
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Verify staged signatures, write hashes, then verify the final ZIP
+        id: verify
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'portable'
+          $ver = $env:RELEASE_TAG.Split('_')[0]
+          $zip = Join-Path $env:RUNNER_TEMP "ClassNEX-$ver-Alpha-win-x64.zip"
+          ./tools/verify_windows_signatures.ps1 -PackageRoot $root -Version $ver -ExpectedPublisher $env:PUBLISHER
+          python -I tools/make_files_json.py $root $ver 0
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot generate the signed-file manifest.' }
+          [IO.Compression.ZipFile]::CreateFromDirectory($root, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
+          python -I tools/verify_portable.py $zip --release-version $ver
+          if ($LASTEXITCODE -ne 0) { throw 'Portable package verification failed.' }
+          ./tools/verify_windows_signatures.ps1 -Archive $zip -Version $ver -ExpectedPublisher $env:PUBLISHER
+          "sha256=$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+      - name: Upload the verified signed ZIP
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-release-${{ github.run_attempt }}
+          path: ${{ steps.verify.outputs.zip }}
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [build, package]
     runs-on: ubuntu-latest
-    if: needs.build.outputs.release_tag != ''
     permissions:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.build.outputs.source_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /RELEASE_NOTES.md
 
       - name: Download artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-zip
+          artifact-ids: ${{ needs.package.outputs.archive }}
+          path: ${{ runner.temp }}/verified-release
+          merge-multiple: true
+          digest-mismatch: error
 
       - name: Create release
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+          VERIFIED_SHA256: ${{ needs.package.outputs.sha256 }}
         run: |
+          set -euo pipefail
+          test -f RELEASE_NOTES.md && test ! -L RELEASE_NOTES.md || { echo 'Expected release notes from a regular tracked file.'; exit 1; }
           git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
           test "$(git rev-parse --verify 'FETCH_HEAD^{commit}')" = "$SOURCE_SHA" || { echo 'Release tag no longer points to the built commit.'; exit 1; }
           VER="${RELEASE_TAG%%_*}"
-          ASSET="ClassNEX-${VER}-Alpha-win-x64.zip"
+          ASSET="$RUNNER_TEMP/verified-release/ClassNEX-${VER}-Alpha-win-x64.zip"
           test -s "$ASSET"
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $RELEASE_TAG already exists; it will not be changed."; exit 1
-          fi
+          test "$(sha256sum "$ASSET" | cut -d' ' -f1)" = "$VERIFIED_SHA256"
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$RELEASE_TAG" <<< "$existing"; then echo 'Release or draft already exists; refusing to publish.'; exit 1; fi
           gh release create "$RELEASE_TAG" "$ASSET" --verify-tag --title "ClassNEX $RELEASE_TAG" --notes-file RELEASE_NOTES.md --prerelease --repo "$GITHUB_REPOSITORY"

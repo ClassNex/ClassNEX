@@ -17,6 +17,7 @@
 !/tools/make_files_json.py
 !/tools/verify_desktop_version.ps1
 !/tools/verify_portable.py
+!/tools/verify_windows_signatures.ps1
 
 # Explicit product projects; unrelated imports stay local.
 /src/*
