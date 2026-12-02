@@ -192,8 +192,9 @@ public partial class WidgetCanvasWindow
     }
     private void AddWidget(string type, int row, WidgetConfig? other, bool after)
     {
-        if (WidgetRegistry.Find(type) == null || !WidgetConfig.IsValidLayout([.. AppServices.Settings.Widgets, new WidgetConfig { Type = type }])) return;
-        Place(new WidgetConfig { Type = type, Row = row }, row, other, after, true);
+        var item = new WidgetConfig { Type = type, Row = row };
+        if (WidgetRegistry.Find(type) == null || !WidgetConfig.IsValidLayout(AppServices.Settings.Widgets.Append(item).ToArray())) return;
+        Place(item, row, other, after, true);
     }
     private void MoveWidget(WidgetConfig item, int row, WidgetConfig? other, bool after) => Place(item, row, other, after, false);
     private void Place(WidgetConfig item, int row, WidgetConfig? other, bool after, bool add)

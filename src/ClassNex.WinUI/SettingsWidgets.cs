@@ -133,7 +133,7 @@ public sealed partial class NativeSettingsWindow
             void Tool(string id,string label,string glyph,bool enabled,Action action){var b=ActionButton(id,label,action); b.Content=new FontIcon { Glyph=glyph, FontSize=16 }; b.MinWidth=32;b.Padding=new Thickness(5);b.IsEnabled=enabled;ToolTipService.SetToolTip(b,label);actions.Children.Add(b);}
             void Move(int offset)=>ChangeWidgetLayout(v=>{var w=v[index];_widgetIndex=index+offset;w.Row=v[_widgetIndex].Row;v.RemoveAt(index);v.Insert(_widgetIndex,w);});
             Tool("WidgetUp","上移","\uE70E",index>0,()=>Move(-1)); Tool("WidgetDown","下移","\uE70D",index+1<sorted.Count,()=>Move(1));
-            Tool("WidgetCopy","创建副本","\uE8C8",WidgetTree(sorted).Count() + WidgetTree([sorted[index]]).Count() <= WidgetConfig.MaxNodes,()=>ChangeWidgetLayout(v=>{v.Insert(index+1,v[index].Copy());_widgetIndex=index+1;}));
+            Tool("WidgetCopy","创建副本","\uE8C8",WidgetTree(sorted).Count() + WidgetTree(new[] { sorted[index] }).Count() <= WidgetConfig.MaxNodes,()=>ChangeWidgetLayout(v=>{v.Insert(index+1,v[index].Copy());_widgetIndex=index+1;}));
             Tool("WidgetRemove","移除组件","\uE74D",true,()=>ChangeWidgetLayout(v=>v.RemoveAt(index)));
         }
         var tabs = Target("WidgetLibrary", "组件库与设置", new SelectorBar { HorizontalAlignment = HorizontalAlignment.Stretch });

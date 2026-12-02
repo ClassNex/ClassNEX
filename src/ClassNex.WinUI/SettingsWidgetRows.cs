@@ -95,7 +95,7 @@ public sealed partial class NativeSettingsWindow
                 menu.Items.Add(up); menu.Items.Add(down);
                 menu.Items.Add(WidgetMenuItem("WidgetDuplicate_" + index, "创建副本", () => ChangeWidgetLayout(items =>
                 {
-                    if (!items.SequenceEqual(sorted) || WidgetTree(items).Count() + WidgetTree([widget]).Count() > WidgetConfig.MaxNodes) return;
+                    if (!items.SequenceEqual(sorted) || WidgetTree(items).Count() + WidgetTree(new[] { widget }).Count() > WidgetConfig.MaxNodes) return;
                     items.Insert(index + 1, widget.Copy()); _widgetIndex = index + 1; _widgetSelected = true; _widgetLibrary = false;
                 })));
                 menu.Items.Add(WidgetMenuItem("WidgetRemove_" + index, "移除组件", Remove));

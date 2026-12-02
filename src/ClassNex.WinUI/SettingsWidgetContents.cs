@@ -146,7 +146,8 @@ public sealed partial class NativeSettingsWindow
                     child.Row = current.Row;
                     var place = siblings.IndexOf(current); siblings.Insert(place + 1, child); Reindex(siblings);
                 }));
-                Item("创建副本", remaining >= WidgetTree([child]).Count(), () => Change(children => { if (HasSpace(WidgetTree([child]).Count()) && children.Contains(child)) children.Insert(children.IndexOf(child) + 1, child.Copy()); }));
+                var subtreeSize = WidgetTree(new[] { child }).Count();
+                Item("创建副本", remaining >= subtreeSize, () => Change(children => { if (HasSpace(WidgetTree(new[] { child }).Count()) && children.Contains(child)) children.Insert(children.IndexOf(child) + 1, child.Copy()); }));
                 Item("移除组件", true, () => Change(children => children.Remove(child)));
                 chip.ContextFlyout = menu; chip.CanDrag = true;
                 chip.DragStarting += (_, e) => { dragging = child; e.AllowedOperations = DataPackageOperation.Move; e.Data.SetData(childFormat, child.Type); };
