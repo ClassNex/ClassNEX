@@ -89,7 +89,7 @@ public sealed partial class NativeSettingsWindow
         void Apply()
         {
             timer.Stop(); if (!dirty) return; dirty = false;
-            if (_closed || !_bridge.ReadSettings().Widgets.Contains(instance)) return;
+            if (_closed || !WidgetTree(_bridge.ReadSettings().Widgets).Contains(instance)) return;
             Edit(_ => { var style = (instance.Presentation ?? new()) with { Background = pending }; instance.Presentation = style == new WidgetPresentation() ? null : style; });
         }
         timer.Tick += (_, _) => Apply();

@@ -1,0 +1,44 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:model="clr-namespace:ClassNex.Services;assembly=ClassNex.Core"
+             x:Class="ClassNex.Views.WidgetLibraryPanel">
+    <UserControl.Styles>
+        <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="12,2"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}"/>
+        </Style>
+        <Style Selector="TextBlock.libraryGrip"><Setter Property="IsVisible" Value="False"/></Style>
+        <Style Selector="ListBox.touch TextBlock.libraryGrip"><Setter Property="IsVisible" Value="True"/></Style>
+    </UserControl.Styles>
+    <Grid RowDefinitions="*,Auto,Auto">
+        <ListBox x:Name="Gallery" Background="Transparent" BorderThickness="0" Padding="0"
+                 AutomationProperties.Name="组件库" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionMode="Single">
+            <ListBox.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel SizeChanged="ResizeTiles"/></ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="model:WidgetTypeInfo">
+                    <Grid RowDefinitions="Auto,*" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,8" Height="50">
+                        <TextBlock Classes="libraryGrip" Grid.RowSpan="2" Width="24" VerticalAlignment="Center"
+                                   FontFamily="avares://ClassNex/Assets/NotificationFonts/#FluentSystemIcons-Resizable" FontSize="18" Opacity="0.8" Text="&#xee46;"/>
+                        <TextBlock Grid.Column="1" Grid.RowSpan="2" Width="32" Height="32" FontSize="32"
+                                   VerticalAlignment="Center" TextAlignment="Center" LineHeight="32" Margin="0,-4,4,0"
+                                   FontFamily="avares://ClassNex/Assets/NotificationFonts/#FluentSystemIcons-Resizable" Text="{Binding Glyph}"/>
+                        <TextBlock Grid.Column="2" Text="{Binding DisplayName}" Margin="0,0,0,1" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding Description}" Opacity="0.75" FontSize="12"
+                                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <Separator Grid.Row="1" Margin="0,4"/>
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock x:Name="Hint" VerticalAlignment="Center" Margin="0,8" Opacity="0.75" TextWrapping="Wrap"/>
+            <Button x:Name="AddSelection" Grid.Column="1" Classes="editor-primary" Content="添加" Padding="16,6" Margin="0,4,0,8"
+                    IsVisible="False" IsEnabled="False" AutomationProperties.Name="将选中的组件添加到此行" Click="AddSelected"/>
+        </Grid>
+    </Grid>
+</UserControl>

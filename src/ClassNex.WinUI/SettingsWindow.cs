@@ -222,6 +222,11 @@ public sealed partial class NativeSettingsWindow : Window
     {
         if (args.Parameter is not string key || args.Content is not Page page) return;
         var previous = CurrentPageKey;
+        if (previous == "widget-layout" && key != previous)
+        {
+            _widgetLibrary = true; _widgetSelected = _widgetAdvanced = _widgetListView = false;
+            _contentTrail.Clear();
+        }
         _page = page;
         CurrentPageKey = key;
         _navigation.SelectedItem = _items[Destinations.Single(d => d.Key == key).Parent ?? key];
@@ -297,7 +302,7 @@ public sealed partial class NativeSettingsWindow : Window
             var width = viewport.ViewportWidth;
             if (width <= 0 || viewport.Content is not StackPanel body || body.Width == width) return;
             var compact = width < 550;
-            var inset = compact ? 16 : 28 + Math.Max(0, (width - 1080) / 2);
+            var inset = compact ? 16 : (AutomationProperties.GetAutomationId(viewport) == "Page_widget-layout" ? 40 : 28) + Math.Max(0, (width - 1080) / 2);
             body.Width = width;
             body.Padding = new Thickness(inset, compact ? 12 : 18, inset, compact ? 24 : 36);
         });

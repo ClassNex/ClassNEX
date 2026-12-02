@@ -191,6 +191,7 @@ internal sealed partial class NativeDesktop
             if (Settings.CurrentPageKey != route || Navigation.SelectedItem is not NavigationViewItem selected || !Equals(selected.Tag, parent) ||
                 Find<ScrollViewer>(Page, "Page_" + route) is not { } body || !Shown(body)) return false;
             if (route == parent) return Find<TextBlock>(body, "SettingsPageTitle") is { } heading && Shown(heading) && heading.Text == title;
+            if (route == "widget-layout") return Find<TextBlock>(body, "SettingsPageTitle") is { Text: "组件" } label && Shown(label);
             return Find<BreadcrumbBar>(body, "SettingsBreadcrumb") is { } path && Shown(path) && path.ItemsSource is System.Collections.IEnumerable parts &&
                 parts.Cast<object>().Select(x => x.ToString()).SequenceEqual(new[] { selected.Content?.ToString(), title });
         }
@@ -238,7 +239,7 @@ internal sealed partial class NativeDesktop
                 {
                     void OpenDetail() => new ButtonAutomationPeer(Need<Button>(Page, "Category_" + child)).Invoke();
                     await Act("invoke-option-" + child, OpenDetail);
-                    await Check("option-opens-" + child, () => AtPage(child, childTitle, parent) && Frame.BackStackDepth == depth + 1 && BreadcrumbParent(parentTitle) is not null, 5000);
+                    await Check("option-opens-" + child, () => AtPage(child, childTitle, parent) && Frame.BackStackDepth == depth + 1 && (child == "widget-layout" ? Frame.CanGoBack : BreadcrumbParent(parentTitle) is not null), 5000);
                     if (child == "startup")
                     {
                         var saved = SettingsService.Load();
@@ -268,7 +269,8 @@ internal sealed partial class NativeDesktop
                             Settings.RefreshSettings();
                             if (field.Text != "明天见。") throw new InvalidOperationException("Settings refresh overwrote the uncommitted dismissal message");
                         }
-                        new BreadcrumbBarItemAutomationPeer(BreadcrumbParent(parentTitle) ?? throw new InvalidOperationException("Missing parent breadcrumb")).Invoke();
+                        if (child == "widget-layout") Frame.GoBack();
+                        else new BreadcrumbBarItemAutomationPeer(BreadcrumbParent(parentTitle) ?? throw new InvalidOperationException("Missing parent breadcrumb")).Invoke();
                     });
                     await Check("breadcrumb-returns-" + child, () => AtPage(parent, parentTitle, parent) && Frame.BackStackDepth == depth &&
                         Find<Button>(Page, "Category_" + child) is { } row && ContainsFocus(row), 5000, () => BreadcrumbState(child, depth));
@@ -342,7 +344,7 @@ internal sealed partial class NativeDesktop
             await Act("open-offline-licenses", () => new ButtonAutomationPeer(Need<Button>(Page, "AboutLicense")).Invoke());
             await Check("read-packaged-project-license", () => License() is { } d && Find<TextBlock>(d, "LicenseText")?.Text.Contains("GNU GENERAL PUBLIC LICENSE") == true, 4000);
             await Act("choose-classroom-notices", () => Need<ComboBox>(License()!, "LicenseSelection").SelectedIndex = 1);
-            await Check("read-packaged-classroom-notices", () => License() is { } d && Find<TextBlock>(d, "LicenseText")?.Text.Contains("classroom notification providers") == true, 4000);
+            await Check("read-packaged-classroom-notices", () => License() is { } d && Find<TextBlock>(d, "LicenseText")?.Text is string notice && notice.Contains("ClassNotificationProviderControl") && notice.Contains("ComponentsSettingsPage"), 4000);
             await Act("close-offline-licenses", () => License()!.Hide());
             await Check("return-to-about-after-license", () => License() is null && Settings.CurrentPageKey == "about", 4000);
             await Act("open-update-from-about", () => new ButtonAutomationPeer(Need<Button>(Page, "AboutUpdate")).Invoke());
@@ -496,7 +498,8 @@ internal sealed partial class NativeDesktop
                 await Check("central-second-restore-requires-confirmation", Confirming, 4000);
                 await Act("confirm-foreign-test-draft", () => Answer("PrimaryButton"));
                 await Check("central-confirmed-restore-rejects-foreign-draft", () => Dialog() is { Title: "未能完成操作", Content: string error } &&
-                    error.Contains("当前设备和班级", StringComparison.Ordinal) && local.LastConflictDraft == draft && local.LastStatus == status, 4000);
+                    error.Contains("当前设备和班级", StringComparison.Ordinal) && local.LastConflictDraft == draft && local.LastStatus == status &&
+                    Tree(Dialog()!).OfType<Button>().Any(b => b.Name == "CloseButton" && b.IsEnabled && Shown(b)), 4000);
                 await Act("close-draft-rejection", () => Answer("CloseButton"));
                 await Act("clear-anonymous-conflict", () => { local.LastConflictDraft = null; Settings.RefreshSettings(); });
                 await Check("central-draft-card-disappears-when-cleared", () => Dialog() == null && Need<Grid>(Page, "Row_CentralDrafts").Visibility == Visibility.Collapsed, 4000);

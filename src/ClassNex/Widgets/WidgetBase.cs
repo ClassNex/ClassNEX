@@ -21,6 +21,13 @@ public sealed class WidgetContext
 
     public string CountdownText { get; init; } = "";
     public double ScheduleWidth { get; set; } = 560;
+
+    private string? _countdown;
+    internal string Remaining => CountdownText.Length != 0 ? CountdownText : _countdown ??= AppServices.Time.GetCountdownText(Today.Slots, Now.TimeOfDay);
+
+    private WidgetClassroomPeriod? _period;
+    internal bool Allows(WidgetDisplayWhen when) => when == WidgetDisplayWhen.Always ||
+        (_period ??= WidgetClassroomPeriod.At(Today, Now.TimeOfDay, Settings.TimeLayout.GetClassroomPeriods())).Allows(when);
 }
 
 public abstract class WidgetBase
@@ -69,6 +76,13 @@ public abstract class WidgetBase
         if (_hasContent == present) return;
         _hasContent = present;
         View.IsVisible = present && AllowedInClassroom;
+    }
+
+    internal void ApplyPresentationIn(Border host)
+    {
+        if ((_wrapper == null) != (Config.Presentation == null)) host.Child = null;
+        ApplyPresentation();
+        if (!ReferenceEquals(host.Child, DisplayView)) host.Child = DisplayView;
     }
 
     internal void ApplyPresentation()

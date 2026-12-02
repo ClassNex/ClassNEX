@@ -22,7 +22,8 @@ public sealed class CountdownWidget : WidgetBase
 
     public override void Refresh(WidgetContext ctx)
     {
-        var state = (ctx.Now.Date, Config.CountdownTarget, Config.CountdownName, Config.UseCountdownAccent, ctx.CountdownText, Config.FontScale,
+        var remaining = Config.CountdownTarget is null ? ctx.Remaining : "";
+        var state = (ctx.Now.Date, Config.CountdownTarget, Config.CountdownName, Config.UseCountdownAccent, remaining, Config.FontScale,
             Config.UseCustomFontColor ? Config.FontColor : null);
         if (_last == state) return;
         _last = state;
@@ -41,7 +42,7 @@ public sealed class CountdownWidget : WidgetBase
         }
         else
         {
-            _text.Text = ctx.CountdownText;
+            _text.Text = remaining;
             _text.Foreground = White();
         }
 

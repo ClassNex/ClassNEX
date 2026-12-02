@@ -250,10 +250,6 @@
 
                         </Panel>
 
-                        <Panel x:Name="EditBarHost"
-                               IsVisible="False"
-                               Margin="0,8,0,0"
-                               HorizontalAlignment="Center"/>
                     </StackPanel>
                 </LayoutTransformControl>
 

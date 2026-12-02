@@ -217,10 +217,10 @@ public partial class App
         {
             shown = island.Position;
             var islandOnly = MainWindow.ClampIsland(work, island.Size, requested);
-            var toolbar = window.FindControl<Panel>("EditBarHost")!;
-            var toolbarEnd = toolbar.PointToScreen(new Point(toolbar.Bounds.Width, toolbar.Bounds.Height));
-            check(shown.Y < islandOnly.Y && toolbarEnd.X <= work.Right && toolbarEnd.Y <= work.Bottom,
-                $"Bottom-right drag keeps the editor toolbar on-screen: island-only={islandOnly}, displayed={shown}, toolbar-end={toolbarEnd}, work-area={work}");
+            var drawer = window.Editor!.FindControl<Border>("MainDrawer")!;
+            var drawerEnd = drawer.PointToScreen(new Point(drawer.Bounds.Width, drawer.Bounds.Height));
+            check(shown == islandOnly && drawerEnd.X <= work.Right + 1 && drawerEnd.Y <= work.Bottom + 1,
+                $"Moving the island does not move the independent editor: island-only={islandOnly}, displayed={shown}, drawer-end={drawerEnd}, work-area={work}");
         });
         var stored = SettingsService.Load();
         var after = window.GetIslandScreenRect()?.Position;
@@ -237,15 +237,17 @@ public partial class App
         try
         {
             var began = Stopwatch.GetTimestamp();
-            var handle = window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "MoveIslandHandle");
+            var editor = window.Editor!;
+            editor.ShowAppearance(); editor.UpdateLayout();
+            var handle = editor.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "MoveIslandHandle");
             PixelPoint down;
             Control hit;
             while (true)
             {
-                await Dispatcher.UIThread.InvokeAsync(window.UpdateLayout, DispatcherPriority.Background);
+                await Dispatcher.UIThread.InvokeAsync(editor.UpdateLayout, DispatcherPriority.Background);
                 down = handle.PointToScreen(new Point(handle.Bounds.Width / 2, handle.Bounds.Height / 2));
-                var local = window.PointToClient(down);
-                var candidate = window.InputHitTest(local) as Control;
+                var local = editor.PointToClient(down);
+                var candidate = editor.InputHitTest(local) as Control;
                 if (handle.IsEffectivelyVisible && candidate?.GetSelfAndVisualAncestors().Contains(handle) == true)
                 {
                     hit = candidate;
@@ -258,19 +260,19 @@ public partial class App
             var island = window.GetIslandScreenRect() ?? throw new InvalidOperationException("The edit island has no screen position");
             var up = destination(island, down);
             var pointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
-            hit.RaiseEvent(new PointerPressedEventArgs(hit, pointer, window, window.PointToClient(down), 1,
+            hit.RaiseEvent(new PointerPressedEventArgs(hit, pointer, editor, editor.PointToClient(down), 1,
                 new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
             try
             {
                 if (pointer.Captured is not InputElement captured) throw new InvalidOperationException("Edit handle did not capture its pointer");
-                captured.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, captured, pointer, window, window.PointToClient(up), 2,
+                captured.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, captured, pointer, editor, editor.PointToClient(up), 2,
                     new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
                 moved?.Invoke(window.GetIslandScreenRect()!.Value);
             }
             finally
             {
                 var recipient = pointer.Captured as InputElement ?? hit;
-                recipient.RaiseEvent(new PointerReleasedEventArgs(recipient, pointer, window, window.PointToClient(up), 3,
+                recipient.RaiseEvent(new PointerReleasedEventArgs(recipient, pointer, editor, editor.PointToClient(up), 3,
                     new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
             }
         }

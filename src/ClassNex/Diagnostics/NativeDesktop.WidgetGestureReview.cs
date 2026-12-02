@@ -17,10 +17,12 @@ internal sealed partial class NativeDesktop
     {
         private async Task VerifyWidgetAppearanceAndGestures()
         {
-            var window = host._overlay;
+            var classroom = host._overlay;
             var clock = await Ui(() => AppServices.Settings.Widgets.Single(w => w.Type == "clock"));
             var first = await Ui(() => AppServices.Settings.Widgets[0]);
-            Ac.Border? Surface() => window.GetVisualDescendants().OfType<Ac.Border>().FirstOrDefault(b => ReferenceEquals(b.Tag, clock));
+            Ac.Border? Surface() => classroom.GetVisualDescendants().OfType<Ac.Border>().FirstOrDefault(b => ReferenceEquals(b.Tag, clock));
+            await Act("open-advanced-instance-tab", () => { var tabs = Need<Wu.SelectorBar>(Page, "WidgetLibrary"); tabs.SelectedItem = tabs.Items[2]; });
+            await Check("advanced-tab-mounts-instance-appearance", () => Find<Wu.Expander>(Page, "WidgetAppearance") is { IsLoaded: true }, 4000);
             await Act("open-selected-widget-appearance", () => { var panel = Need<Wu.Expander>(Page, "WidgetAppearance"); panel.IsExpanded = true; panel.StartBringIntoView(); });
             await Check("widget-appearance-is-optional", () => Find<Wu.NumberBox>(Page, "WidgetWidth") is { } width && Shown(width) && double.IsNaN(width.Value) && Surface() == null, 4000);
             await Act("adjust-only-the-clock-surface", () => { Need<Wu.NumberBox>(Page, "WidgetWidth").Value = 160; Need<Wu.NumberBox>(Page, "WidgetMarginLeft").Value = 9;
@@ -36,8 +38,11 @@ internal sealed partial class NativeDesktop
             await Check("reset-appearance-keeps-original-clock-control-and-settings", () => Surface() == null && child?.IsAttachedToVisualTree() == true &&
                 SettingsService.Load().Widgets is [{ Text: "班级公告" }, _, { Type: "clock", Presentation: null }], 4000);
 
-            Ac.TextBlock? Handle(WidgetConfig config) => window.GetVisualDescendants().OfType<Ac.TextBlock>().FirstOrDefault(h => ReferenceEquals(h.Tag, config));
-            Ac.Button? Gear() => window.GetVisualDescendants().OfType<Ac.Button>().FirstOrDefault(b => ReferenceEquals(b.Tag, clock));
+            var wasEditing = await Ui(() => classroom.IsEditMode);
+            await Act("enter-desktop-widget-editor", classroom.EnterEditMode);
+            var window = await Ui(() => classroom.Editor!);
+            Ac.Border? Handle(WidgetConfig config) => window.GetVisualDescendants().OfType<Ac.Border>().FirstOrDefault(h => ReferenceEquals(h.Tag, config));
+            Ac.Button? Gear() => window.GetVisualDescendants().OfType<Ac.Button>().SingleOrDefault(b => ReferenceEquals(b.Tag, clock) && Avalonia.Automation.AutomationProperties.GetName(b) == "该组件的设置");
             var pointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
             Point Center(Ac.Control target) => target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window) ?? throw new InvalidOperationException("Gesture target has no classroom window");
             void Route(RawPointerEventType type, Point point, RawInputModifiers modifiers = RawInputModifiers.None)
@@ -52,8 +57,7 @@ internal sealed partial class NativeDesktop
                     _ => new PointerEventArgs(InputElement.PointerMovedEvent, target, pointer, window, point, time, props, KeyModifiers.None) });
             }
             void Click(Ac.Control c) { var p = Center(c); Route(RawPointerEventType.Move, p); Route(RawPointerEventType.LeftButtonDown, p, RawInputModifiers.LeftMouseButton); Route(RawPointerEventType.LeftButtonUp, p); }
-            static Ac.Flyout? Drawer(Ac.Button button) => Ac.Primitives.FlyoutBase.GetAttachedFlyout(button) as Ac.Flyout;
-            var wasEditing = await Ui(() => window.IsEditMode);
+            Ac.Border Drawer() => window.GetVisualDescendants().OfType<Ac.Border>().Single(b => b.Name == "MainDrawer");
             var hwnd = await Ui(() => window.TryGetPlatformHandle()?.Handle ?? 0);
             var ownsPrivateWindow = await Ui(() =>
             {
@@ -70,35 +74,35 @@ internal sealed partial class NativeDesktop
             bool nativeGear = false, nativeDrag = false;
             try
             {
-                await Act("enter-desktop-widget-editor", window.EnterEditMode);
+                await Act("select-clock-to-show-commands", () => Click(Handle(clock)!));
                 await Check("desktop-gear-and-grips-are-real-hit-targets", () => Gear() is { } gear && Handle(first) is { } start && Handle(clock) is { } end &&
                     window.InputHitTest(Center(start)) == start && window.InputHitTest(Center(end)) == end && window.InputHitTest(Center(gear)) is Avalonia.Visual hit &&
                     (hit == gear || hit.GetVisualAncestors().Contains(gear)), 4500);
                 await Act("press-real-gear-in-classroom", () =>
                 {
                     if (ownsPrivateWindow) { var p = Center(Gear()!); NativeMouse(0x0200, p); NativeMouse(0x0201, p, true); NativeMouse(0x0202, p); }
-                    nativeGear = Drawer(Gear()!)?.IsOpen == true;
+                    nativeGear = Drawer().IsVisible;
                     if (!nativeGear) Click(Gear()!);
                 });
-                await Check("desktop-gear-opens-selected-clock-drawer", () => Gear() is { } b && Drawer(b) is { IsOpen: true, Content: Ac.StackPanel p } && p.GetVisualDescendants().OfType<Ac.ToggleSwitch>()
+                await Check("desktop-gear-opens-selected-clock-drawer", () => Drawer() is { IsVisible: true } p && p.GetVisualDescendants().OfType<Ac.ToggleSwitch>()
                     .Any(t => Avalonia.Automation.AutomationProperties.GetName(t) == "显示秒数") && !p.GetVisualDescendants().OfType<Ac.TextBox>().Any(), 4000);
-                var drawer = await Ui(() => Drawer(Gear()!)!);
+                var drawer = await Ui(Drawer);
                 await Act("change-opacity-in-live-drawer", () =>
                 {
-                    var p = (Ac.StackPanel)drawer.Content!;
+                    var p = drawer;
                     p.GetVisualDescendants().OfType<Ac.Slider>().Single(s => Avalonia.Automation.AutomationProperties.GetName(s) == "组件不透明度").Value = .75;
                     var scale = Ac.TopLevel.GetTopLevel(p)!.RenderScaling;
                     using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(p.Bounds.Size, scale), new Vector(96 * scale, 96 * scale));
                     image.Render(p); image.Save(Path.Combine(SettingsService.DataDirectory, "desktop-clock-properties.png"));
                 });
-                await Check("drawer-edit-updates-same-clock-without-closing", () => drawer.IsOpen && Surface() is { Opacity: .75 } && SettingsService.Load().Widgets.Last().Presentation?.Opacity == .75, 4000);
-                await Act("close-clock-drawer", drawer.Hide);
-                await Check("closing-drawer-preserves-desktop-editor", () => !drawer.IsOpen && window.IsEditMode && Handle(clock) is { IsEffectivelyVisible: true }, 3000);
+                await Check("drawer-edit-updates-same-clock-without-closing", () => drawer.IsVisible && Surface() is { Opacity: .75 } && SettingsService.Load().Widgets.Last().Presentation?.Opacity == .75, 4000);
+                await Act("close-clock-drawer", window.CloseDrawer);
+                await Check("closing-drawer-preserves-desktop-editor", () => !drawer.IsVisible && classroom.IsEditMode && Handle(clock) is { IsEffectivelyVisible: true }, 3000);
 
                 Point begin = default, end = default;
                 await Act("desktop-grip-down", () =>
                 {
-                    begin = Center(Handle(first)!); end = Center(Handle(clock)!);
+                    begin = Center(Handle(first)!); end = Center(Handle(clock)!) + new Vector(3, 0);
                     if (ownsPrivateWindow)
                     {
                         NativeMouse(0x0200, begin); NativeMouse(0x0201, begin, true);
@@ -117,7 +121,7 @@ internal sealed partial class NativeDesktop
                 static string PathUsed(bool native) => native ? "targeted Win32 mouse messages to the private fixture HWND" : "hit-tested Avalonia routed pointer packets with capture";
                 await File.WriteAllTextAsync(Path.Combine(SettingsService.DataDirectory, "widget-input-path.txt"), $"Gear: {PathUsed(nativeGear)}\nDesktop drag: {PathUsed(nativeDrag)}\nNo hardware input, SendInput, cursor move, or desktop switch.\n");
             }
-            finally { await Ui(() => { if (Gear() is { } b) Drawer(b)?.Hide(); if (!wasEditing) window.ExitEditMode(); return true; }); }
+            finally { await Ui(() => { window.CloseDrawer(); if (!wasEditing) classroom.ExitEditMode(); return true; }); }
         }
 
         [DllImport("user32", EntryPoint = "GetThreadDesktop")] private static extern nint WidgetThreadDesktop(uint thread);

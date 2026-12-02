@@ -69,20 +69,21 @@ public static partial class ClassIslandImporter
         s.Orientation = a.Orientation;
     }
 
-    private static void ReadWidgets(JsonElement layout, ClassIslandImportPlan plan)
+    private static void ReadWidgets(JsonElement layout, JsonElement settings, ClassIslandImportPlan plan)
     {
         if (layout.Field("Lines").ValueKind != JsonValueKind.Array) throw new InvalidDataException("无法识别组件布局（缺少 Lines）。");
         var lines = layout.Items("Lines");
+        var total = 0;
         for (var row = 0; row < lines.Length; row++)
         {
             var line = lines[row];
             if (line.Field("Children").ValueKind != JsonValueKind.Array) throw new InvalidDataException("无法读取组件行。");
-            foreach (var child in line.Items("Children")) Add(child, line.Flag("IsVisible", true), row);
+            foreach (var child in line.Items("Children")) Add(child, line.Flag("IsVisible", true), row, plan.Widgets, 1);
         }
 
-        void Add(JsonElement node, bool visible, int row)
+        void Add(JsonElement node, bool visible, int row, List<WidgetConfig> destination, int depth)
         {
-            if (plan.Widgets.Count + plan.SkippedWidgetCount >= 4096) throw new InvalidDataException("组件实例过多。");
+            if (++total > WidgetConfig.MaxNodes || depth > WidgetConfig.MaxDepth) throw new InvalidDataException("组件数量或嵌套层数超过限制。");
             visible &= node.Flag("IsVisible", true);
             var options = node.Field("Settings");
             var type = node.Id("Id").ToString() switch
@@ -91,21 +92,17 @@ public static partial class ClassIslandImporter
                 "1db2017d-e374-4bc6-9d57-0b4adf03a6b8" or "e7831603-61a0-4180-b51b-54ad75b1a4d3" => "schedule",
                 "ab0f26d5-9df6-4575-b844-73b04d0907c1" => "divider", "ee8f66bd-c423-4e7c-ab46-aa9976b00e08" => "text",
                 "7c645d35-8151-48ba-b4ac-15017460d994" => "countdown",
-                "c911d762-107f-40c6-84cc-0146ab3c86b1" or "70fcd5ea-3fae-4e06-aca2-4f4df47f9acd" or "7e19a113-d281-4f33-970a-834a0b78b5ad" or "2d849ece-9f21-4c78-9434-415cfc283294" => "container",
+                "c911d762-107f-40c6-84cc-0146ab3c86b1" => "group", "70fcd5ea-3fae-4e06-aca2-4f4df47f9acd" => "scroll",
+                "7e19a113-d281-4f33-970a-834a0b78b5ad" => "carousel", "2d849ece-9f21-4c78-9434-415cfc283294" => "stack",
+                "ca495086-e297-4beb-9603-c5c1c1a8551e" => "weather",
                 _ => null
             };
-            if (type == "container")
-            {
-                plan.Warn("容器本身没有对应组件；其中可用的组件按原顺序展开。");
-                foreach (var child in options.Items("Children")) Add(child, visible, row);
-                return;
-            }
             if (type == null) { plan.SkippedWidgetCount++; return; }
             if (type == "countdown" && options.Int("CountdownSource") != 0)
             {
                 plan.SkippedWidgetCount++; plan.Warn("周期与按日／周动态倒计时没有对应组件，已跳过。"); return;
             }
-            var w = new WidgetConfig { Type = type, IsEnabled = visible, Row = row, Order = plan.Widgets.Count, Presentation = WidgetPresentationImport.Read(node) };
+            var w = new WidgetConfig { Type = type, IsEnabled = visible, Row = row, Order = destination.Count, Presentation = WidgetPresentationImport.Read(node) };
             if (node.Flag("HideOnRule")) plan.Warn("组件的条件隐藏规则不会执行，保留静态可见状态。");
             if (node.Flag("IsResourceOverridingEnabled"))
             {
@@ -116,6 +113,13 @@ public static partial class ClassIslandImporter
             if (node.Flag("IsCustomForegroundColorEnabled")) { w.UseCustomFontColor = true; w.FontColor = node.Color("ForegroundColor") ?? "#FF1E90FF"; }
             switch (type)
             {
+                case "weather":
+                    w.Weather = WidgetWeatherReport.FromClassIsland(settings);
+                    plan.Warn("天气简报只复制最后一次有时间戳的观测和预警，不开启定位或后台联网。"); break;
+                case "carousel":
+                    w.Playback = new() { SlideSeconds = options.Num("SlideSeconds", 15, 1, 86400), SlideMode = Math.Clamp(options.Int("SlideMode"), 0, 2), SlideAnimation = options.Flag("IsAnimationEnabled") }; break;
+                case "scroll":
+                    w.Playback = new() { ScrollSpeed = options.Num("SpeedPixelPerSecond", 40, 1, 2000), ScrollPause = options.Flag("IsPauseEnabled", true) ? options.Num("PauseSeconds", 10, 0, 3600) : 0, ScrollPauseOffset = options.Num("PauseOffsetX", 0, 0, 65536) }; break;
                 case "clock":
                     w.ShowSeconds = options.Flag("ShowSeconds"); w.ShowRealTime = options.Flag("ShowRealTime"); w.FlashTimeSeparator = options.Flag("FlashTimeSeparator", true); break;
                 case "schedule":
@@ -139,7 +143,14 @@ public static partial class ClassIslandImporter
                     if (options.Flag("ShowProgress") || options.Str("CustomStringFormat") is string f && f != "%D天") plan.Warn("倒计时保留目标、名称和文字颜色；自定义格式和进度图不迁移。");
                     break;
             }
-            plan.Widgets.Add(w);
+            if (WidgetRegistry.IsContainer(type))
+            {
+                w.Children = [];
+                foreach (var child in options.Items("Children")) Add(child, true, 0, w.Children, depth + 1);
+                if (options.Flag("IsPauseOnRuleEnabled") || options.Flag("IsStopOnRuleEnabled") || options.Flag("PauseOnRule") || options.Flag("StopOnRule"))
+                    plan.Warn("容器保留播放参数与子组件，不执行 ClassIsland 的条件播放规则。");
+            }
+            destination.Add(w);
         }
     }
 }

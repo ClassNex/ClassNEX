@@ -80,6 +80,7 @@ public sealed class SettingsStore(string path) : ISettingsService
     /// <inheritdoc />
     public void Save(AppSettings settings)
     {
+        if (!WidgetConfig.IsValidLayout(settings.Widgets)) throw new InvalidDataException("无法保存无效的组件布局。原文件未更改。");
         lock (_fileGate) AtomicFile.Write(_path, JsonSerializer.Serialize(settings, Options));
     }
 

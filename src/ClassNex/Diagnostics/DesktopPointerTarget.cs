@@ -40,6 +40,13 @@ internal sealed class DesktopPointerTarget : IDisposable
             throw new InvalidOperationException("Another window covered the isolated hit-test point.");
     }
 
+    internal void PlaceBehindClassroom()
+    {
+        RequirePrivateDesktop(_uiThread);
+        if (!SetWindowPos(_underlay, new nint(1), 0, 0, 0, 0, 0x13))
+            throw new InvalidOperationException("Could not return the private backing window to the bottom of the desktop.");
+    }
+
     internal void Click(PixelPoint point, bool through)
     {
         RequirePrivateDesktop(_uiThread);

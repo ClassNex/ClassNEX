@@ -1,0 +1,59 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ClassNex.Views.WidgetCanvasWindow" Title="编辑主界面 | ClassNEX"
+        Width="1100" Height="720" MinWidth="360" MinHeight="320" WindowState="Maximized"
+        Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        TransparencyBackgroundFallback="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+        TransparencyLevelHint="AcrylicBlur,None" Icon="/Assets/icon.ico">
+  <Window.Styles>
+    <Style Selector="Button.editor-primary">
+      <Setter Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
+    </Style>
+    <Style Selector="Button.editor-primary:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource AccentFillColorSecondaryBrush}"/></Style>
+    <Style Selector="Button.editor-primary:pressed /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource AccentFillColorTertiaryBrush}"/></Style>
+    <Style Selector="Button.editor-tool">
+      <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="10,5"/><Setter Property="MinHeight" Value="28"/>
+      <Setter Property="MinWidth" Value="28"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.editor-tool:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+    </Style>
+    <Style Selector="Button.editor-tool:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
+    </Style>
+  </Window.Styles>
+  <Grid x:Name="Surface" ClipToBounds="True">
+    <Canvas x:Name="Viewport" Background="Transparent" ClipToBounds="True" Focusable="True">
+      <StackPanel x:Name="Scene" RenderTransformOrigin="0%,0%" ClipToBounds="False">
+        <StackPanel x:Name="Lines" Spacing="2" ClipToBounds="False"/>
+        <Button x:Name="NewLine" HorizontalAlignment="Center" MinHeight="30" Click="NewLineClick" AutomationProperties.Name="新主界面行"/>
+      </StackPanel>
+    </Canvas>
+    <Canvas x:Name="SelectionLayer" ClipToBounds="True"/>
+    <Border x:Name="OperateArea" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,64"
+            Background="{DynamicResource CommandBarOverflowPresenterBackground}" CornerRadius="6" Padding="4"
+            BorderBrush="{DynamicResource CommandBarOverflowPresenterBorderBrush}" BorderThickness="1">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button x:Name="ResetView" Classes="editor-tool" AutomationProperties.Name="重置视图" Click="ResetClick"/>
+        <Border Width="1" Height="25" VerticalAlignment="Center" Background="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+        <Button x:Name="AppearanceButton" Classes="editor-tool" AutomationProperties.Name="桌面外观" Click="AppearanceClick"/>
+        <Button x:Name="LibraryButton" Classes="editor-tool" AutomationProperties.Name="添加组件" Click="LibraryClick"/>
+        <Button x:Name="PresetsButton" Classes="editor-tool" MaxWidth="150" AutomationProperties.Name="当前布局方案" Click="PresetsClick"/>
+        <Button x:Name="FinishButton" Classes="editor-primary" AutomationProperties.Name="完成" Click="FinishClick"/>
+      </StackPanel>
+    </Border>
+    <Border x:Name="MainDrawer" HorizontalAlignment="Center" VerticalAlignment="Bottom" MaxWidth="960"
+            CornerRadius="8,8,0,0" BorderThickness="1" ClipToBounds="True" IsVisible="False"
+            Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}" Padding="8,8,8,0">
+      <Grid RowDefinitions="Auto,*">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+          <TextBlock x:Name="DrawerTitle" VerticalAlignment="Center"/>
+          <Button x:Name="CollapseButton" Grid.Column="1" Classes="editor-tool" Click="CollapseClick"/>
+          <Button x:Name="CloseDrawerButton" Grid.Column="2" Classes="editor-tool" Click="CloseDrawerClick" ToolTip.Tip="关闭" AutomationProperties.Name="关闭面板"/>
+        </Grid>
+        <ContentControl x:Name="DrawerContent" Grid.Row="1" VerticalContentAlignment="Stretch" HorizontalContentAlignment="Stretch"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

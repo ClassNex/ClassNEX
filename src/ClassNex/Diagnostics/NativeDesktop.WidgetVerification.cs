@@ -13,6 +13,8 @@ internal sealed partial class NativeDesktop
         {
             var saved = await Ui(() => AppServices.Settings.Widgets.Select(w => w.Copy()).ToList());
             ListView? List() => Find<ListView>(Page, "WidgetSelection");
+            MenuFlyout LayoutMenu() => (MenuFlyout)Need<ScrollViewer>(Page, "WidgetPreview").ContextFlyout;
+            MenuFlyoutItem OrderMode() => LayoutMenu().Items.OfType<MenuFlyoutItem>().Single(i => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(i) == "WidgetOrderMode");
             void Click(string id) => new ButtonAutomationPeer(Need<Button>(Page, id)).Invoke();
             const string note = "本周值日班长";
             try
@@ -25,7 +27,7 @@ internal sealed partial class NativeDesktop
                 var depth = await Ui(() => Frame.BackStackDepth);
                 static Windows.Foundation.Point Origin(FrameworkElement target, UIElement relative) => target.TransformToVisual(relative).TransformPoint(default);
                 await Check("widgets-start-in-horizontal-desktop-order", () =>
-                    Find<ComboBox>(Page, "WidgetOrderMode") is { SelectedIndex: 0 } && Find<Grid>(Page, "WidgetStrip_0") is { AllowDrop: true } strip &&
+                    Find<ScrollViewer>(Page, "WidgetPreview") is { IsLoaded: true } && OrderMode().Text == "顺序列表" && Find<Grid>(Page, "WidgetStrip_0") is { AllowDrop: true } strip &&
                     Find<ToggleButton>(Page, "WidgetChip_0") is { CanDrag: true, IsChecked: true } left && Find<ToggleButton>(Page, "WidgetChip_1") is { CanDrag: true } right &&
                     Shown(left) && Shown(right) && Math.Abs(Origin(left, strip).Y - Origin(right, strip).Y) <= 1 && Origin(left,strip).X + left.ActualWidth <= Origin(right,strip).X &&
                     Find<ComboBox>(Page, "WidgetPresetSelection") is { IsEnabled: true } presets && Shown(presets) && List() == null, 5000);
@@ -43,12 +45,13 @@ internal sealed partial class NativeDesktop
                 await Check("row-add-opens-component-library", () => Find<Button>(Page, "WidgetAdd_text") is { IsEnabled: true } add && Shown(add) && Find<ToggleButton>(Page, "WidgetChip_1")?.IsChecked == false, 4000);
                 await Act("restore-clock-inspector-from-row", () => new ToggleButtonAutomationPeer(Need<ToggleButton>(Page, "WidgetChip_0")).Toggle());
                 await Check("row-returns-from-library-to-clock", () => Find<ToggleSwitch>(Page, "WidgetSeconds") is { } originalClock && Shown(originalClock) && Frame.BackStackDepth == depth, 4000);
-                await Act("use-accessible-order-list", () => Need<ComboBox>(Page, "WidgetOrderMode").SelectedIndex = 1);
+                await Act("open-layout-context-menu", () => LayoutMenu().ShowAt(Need<ScrollViewer>(Page, "WidgetPreview")));
+                await Check("order-action-available", () => LayoutMenu().IsOpen && Shown(OrderMode()), 4000);
+                await Act("use-accessible-order-list", () => new MenuFlyoutItemAutomationPeer(OrderMode()).Invoke());
                 await Check("widget-list-and-selected-inspector", () => List() is { Items.Count: 2, SelectedIndex: 0, CanDragItems: true, CanReorderItems: true, AllowDrop: true } &&
-                    Shown(List()!) && Find<Grid>(Page, "WidgetStrip_0") == null && Find<SelectorBar>(Page, "WidgetLibrary") is { Items.Count: 2 } && Find<ToggleSwitch>(Page, "WidgetSeconds") is { } seconds && Shown(seconds), 4000);
+                    Shown(List()!) && Find<Grid>(Page, "WidgetStrip_0") == null && Find<SelectorBar>(Page, "WidgetLibrary") is { Items.Count: 3 } && Find<ToggleSwitch>(Page, "WidgetSeconds") is { } seconds && Shown(seconds), 4000);
                 await Act("open-component-library", () => { var tabs = Need<SelectorBar>(Page, "WidgetLibrary"); tabs.SelectedItem = tabs.Items[0]; });
-                await Check("widget-library-has-add-and-drag", () => Find<Button>(Page, "WidgetAdd_text") is { IsEnabled: true } &&
-                    Find<Grid>(Page, "Row_WidgetAdd_text") is { CanDrag: true } && Find<TextBox>(Page, "WidgetText") == null, 4000);
+                await Check("widget-library-has-add-and-drag", () => Find<Button>(Page, "WidgetAdd_text") is { IsEnabled: true, CanDrag: true } && Find<TextBox>(Page, "WidgetText") == null, 4000);
                 await Act("add-text-component", () => Click("WidgetAdd_text"));
                 await Check("new-widget-selected-in-place", () => List() is { Items.Count: 3, SelectedIndex: 2 } && Frame.BackStackDepth == depth &&
                     Find<TextBox>(Page, "WidgetText") is { } field && Shown(field) && SettingsService.Load().Widgets.Select(w => w.Type).SequenceEqual(new[] { "clock", "text", "text" }), 4000);

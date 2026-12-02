@@ -135,7 +135,6 @@ public partial class MainWindow : Window
     private void OnThemeChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
     {
         if (_closed) return;
-        EditBarHost.Children.Clear();
         ReloadManagedSettings();
     });
 
@@ -161,6 +160,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _editor?.Close();
         MaskTitleViewport.ScrollChanged -= OnReminderScrollChanged;
         NotificationBodyViewport.ScrollChanged -= OnReminderScrollChanged;
         _readingOverflow = false;
@@ -215,13 +215,9 @@ public partial class MainWindow : Window
         WidgetHost.Spacing = _layoutRows.Count > 0 ? 4 : 0;
         foreach (var row in _layoutRows.Values) row.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
         UpdateWidgetEdges(vertical);
-        WidgetViewport.HorizontalScrollBarVisibility = vertical ? ScrollBarVisibility.Disabled : _editMode ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
-        WidgetViewport.VerticalScrollBarVisibility = !vertical && _layoutRows.Count == 0 ? ScrollBarVisibility.Disabled : _editMode ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
+        WidgetViewport.HorizontalScrollBarVisibility = vertical ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden;
+        WidgetViewport.VerticalScrollBarVisibility = !vertical && _layoutRows.Count == 0 ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden;
         if (!_showingNotification) IslandBackground.Height = _nexPanelActive ? CiPalette.IslandHeight : Math.Max(CiPalette.IslandHeight, CardContent.DesiredSize.Height);
-
-        EditBarHost.IsVisible = _editMode;
-        if (_editMode && EditBarHost.Children.Count == 0)
-            BuildEditBar();
 
         if (_showingNotification)
         {
@@ -243,7 +239,7 @@ public partial class MainWindow : Window
         _layoutRows.Clear();
         _renderedRows.Clear();
 
-        var visible = WidgetConfig.InDisplayOrder(AppServices.Widgets.Widgets.Where(w => (_editMode || w.IsEnabled) && WidgetRegistry.Find(w.Type) != null)).ToList();
+        var visible = WidgetConfig.InDisplayOrder(AppServices.Widgets.Widgets.Where(w => w.IsEnabled && WidgetRegistry.Find(w.Type) != null)).ToList();
         var multiple = visible.Count > 0 && visible[0].Row != visible[^1].Row;
         var vertical = AppServices.Settings.Orientation == LayoutOrientation.Vertical;
         WidgetHost.Orientation = multiple || vertical ? Orientation.Vertical : Orientation.Horizontal;
@@ -264,28 +260,10 @@ public partial class MainWindow : Window
             _widgets.Add(widget);
             _renderedRows[config] = config.Row;
 
-            if (_editMode)
-            {
-
-                var item = new StackPanel
-                {
-                    Orientation = Orientation.Vertical,
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                };
-                item.Children.Add(BuildComponentToolbar(config));
-                item.Children.Add(widget.DisplayView);
-                host.Children.Add(item);
-            }
-            else
-            {
-                host.Children.Add(widget.DisplayView);
-            }
+            host.Children.Add(widget.DisplayView);
         }
 
-        if (_editMode)
-            host.Children.Add(BuildAddComponentButton(compact: true));
-
-        if (_widgets.Count == 0 && !_editMode)
+        if (_widgets.Count == 0)
         {
             WidgetHost.Children.Add(new Border
             {
@@ -312,7 +290,7 @@ public partial class MainWindow : Window
     private void SynchronizeWidgetInstances()
     {
         var i = 0;
-        foreach (var config in WidgetConfig.InDisplayOrder(AppServices.Widgets.Widgets.Where(w => (_editMode || w.IsEnabled) && WidgetRegistry.Find(w.Type) != null)))
+        foreach (var config in WidgetConfig.InDisplayOrder(AppServices.Widgets.Widgets.Where(w => w.IsEnabled && WidgetRegistry.Find(w.Type) != null)))
         {
             if (i >= _widgets.Count || !ReferenceEquals(_widgets[i].Config, config) || _widgets[i].Type != config.Type || _renderedRows.GetValueOrDefault(config) != config.Row)
             {
@@ -334,7 +312,7 @@ public partial class MainWindow : Window
 
     private bool UpdateClassroomVisibility(TodaySummary day, TimeSpan time)
     {
-        var useFilters = _hasWidgetFilters && !_editMode;
+        var useFilters = _hasWidgetFilters;
         if (!_widgetRulesDirty && (!useFilters || ReferenceEquals(_widgetPeriodDay, day) && time >= _widgetPeriodStart && time < _widgetPeriod.Until)) return false;
         var previous = _widgetPeriod;
         var force = _widgetRulesDirty;
@@ -354,7 +332,7 @@ public partial class MainWindow : Window
 
     private void UpdateWidgetEdges(bool vertical)
     {
-        foreach (var row in _layoutRows.Values) row.IsVisible = _editMode || row.Children.Any(c => c.IsVisible);
+        foreach (var row in _layoutRows.Values) row.IsVisible = row.Children.Any(c => c.IsVisible);
         WidgetBase? next = null;
         for (var i = _widgets.Count - 1; i >= 0; i--)
         {
@@ -371,7 +349,7 @@ public partial class MainWindow : Window
 
     private void UpdateClassroomSurface()
     {
-        var visible = _hasClassroomContent || _showingNotification || _editMode || _nexPanelActive || SkeletonHost.IsVisible;
+        var visible = _hasClassroomContent || _showingNotification || _nexPanelActive || SkeletonHost.IsVisible;
         if (visible == LinePanel.IsHitTestVisible) return;
         LinePanel.Opacity = visible ? 1 : 0;
         LinePanel.IsHitTestVisible = visible;

@@ -42,7 +42,7 @@ public static partial class ClassIslandImporter
         var layoutName = SafeName(settings.Str("CurrentComponentConfig") ?? "Default");
         var layout = Path.Combine(source.DataRoot, "Config", "ComponentLayouts", layoutName + ".json");
         CheckPath(layout);
-        if (File.Exists(layout)) ReadWidgets(Read(layout), plan);
+        if (File.Exists(layout)) ReadWidgets(Read(layout), settings, plan);
         else if (layoutName.Equals("Default", Paths))
         {
             plan.MissingFiles.Add(layout);

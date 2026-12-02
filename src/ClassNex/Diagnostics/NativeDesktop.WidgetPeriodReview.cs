@@ -75,7 +75,9 @@ internal sealed partial class NativeDesktop
                 await Act("edit-independently-of-display-period", window.EnterEditMode);
                 await Check("edit-mode-reveals-widgets-outside-their-period", () =>
                 {
-                    Tick(date, 30); return window.IsEditMode && Part("ClockValue").IsEffectivelyVisible && Surface(activity).IsEffectivelyVisible && Surface(dayOff).IsEffectivelyVisible;
+                    Tick(date, 30); return window.Editor is { } editor &&
+                        new[] { clock, activity, dayOff }.All(w => editor.GetVisualDescendants().OfType<Ac.Border>().Any(b => ReferenceEquals(b.Tag, w) && b.IsEffectivelyVisible)) &&
+                        !Part("ClockValue").IsEffectivelyVisible && !Surface(activity).IsEffectivelyVisible && !Surface(dayOff).IsEffectivelyVisible;
                 }, 4000);
                 await Act("leave-display-period-editor", window.ExitEditMode);
                 await Check("leaving-edit-mode-reapplies-periods", () => !window.IsEditMode && ContentAt(date, 30, false, false, false), 4000);

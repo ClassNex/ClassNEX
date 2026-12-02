@@ -1,4 +1,4 @@
-# ClassIsland — classroom notification providers and presentation
+# ClassIsland — classroom notifications and component editing
 
 Source: the ClassIsland project and its contributors, [commit 235914a2fac1733cc2a169457c7bad4edb2ca2f6](https://github.com/ClassIsland/ClassIsland/tree/235914a2fac1733cc2a169457c7bad4edb2ca2f6). Extracted and integrated into ClassNEX on 2026-11-23.
 
@@ -18,6 +18,17 @@ The ClassIsland application sources above are under GNU GPL v3.0. ClassIsland.Co
 
 The ClassNEX host adapts preparation progress to the scheduled lesson start, expands and wraps text to fit the active monitor, and handles scrolling and the transition back to the live timetable. These host behaviours and the reduced-motion path are not claims of frame-for-frame parity with ClassIsland. The source comparison covers the standard mask, rail and provider templates under the recorded sample conditions.
 
-`Assets/NotificationFonts` embeds the two unmodified font files from the pinned upstream `ClassIsland.Core/Assets/Fonts`: `lucide.ttf` (blob `6588f1be74ff19d3403fdff57ef08291e1784499`) and `FluentSystemIcons-Resizable.ttf` (blob `18e62f1bbdc7f7ede27ec576efb08c907f9755e7`). Their original family names and glyph maps are unchanged. Classroom providers use Lucide U+E0FF, E224, E250 and E54F, and Fluent System Icons U+ED34 (`ic_fluent_person_running_20_filled`). The dependencies are scoped to notification glyphs: the other windows continue to resolve their own icon font. No ClassIsland logo or branding assets are used. Lucide's ISC and Feather's MIT terms accompany the fonts in `Lucide-Feather-LICENSE.txt`; Microsoft Fluent System Icons uses the MIT license in `FluentSystemIcons-LICENSE.txt`.
+`Assets/NotificationFonts` embeds the two unmodified font files from the pinned upstream `ClassIsland.Core/Assets/Fonts`: `lucide.ttf` (blob `6588f1be74ff19d3403fdff57ef08291e1784499`) and `FluentSystemIcons-Resizable.ttf` (blob `18e62f1bbdc7f7ede27ec576efb08c907f9755e7`). Their original family names and glyph maps are unchanged. Classroom providers use Lucide U+E0FF, E224, E250 and E54F, and Fluent System Icons U+ED34 (`ic_fluent_person_running_20_filled`). The component galleries and editor use Fluent System Icons from this same font; an identical loose copy is distributed for WinUI. No ClassIsland logo or branding assets are used. Lucide's ISC and Feather's MIT terms accompany the fonts in `Lucide-Feather-LICENSE.txt`; Microsoft Fluent System Icons uses the MIT license in `FluentSystemIcons-LICENSE.txt`.
 
 The overlay uses the unmodified `ProgressBarStyles.axaml` (blob `0831de01a997ecb6fca5add55ffc41f1a2ba3bfc`) and `ListBoxStyles.axaml` (blob `d85bf5a047d4799b2df2c5c5e4069188655cb720`) from [FluentAvalonia 2.4.1](https://github.com/amwx/FluentAvalonia/tree/a1dc0c0428ff0a2d9e5368dc73ea0358eab459d7). The latter restores the original scroll host and content width underneath the classroom slide animation. Both are scoped to this overlay. Copyright (c) 2025 amwx; the original MIT license is in `src/ClassNex/Styles/Upstream/FluentAvalonia/LICENSE.txt` and `ThirdParty/FluentAvalonia/LICENSE.txt` in the desktop distribution.
+
+## Component layout and desktop editor (2026-11-29)
+
+These ports use the same pinned ClassIsland revision and licenses as above. The originals and the ClassNEX adaptations are not interchangeable assemblies.
+
+| Original file(s) | ClassNEX adaptation |
+| --- | --- |
+| `ClassIsland/Views/SettingPages/ComponentsSettingsPage.axaml`, `.axaml.cs`, `ComponentsSettingsPageDropHandler.cs` | Layout/preset strip, component selection, splitter, library and instance settings. The settings host is native WinUI 3; drag data, keyboard actions and persistence use ClassNEX instances and presets. |
+| `ClassIsland/MainWindow.axaml`, `ClassIsland/Controls/EditMode/EditModeView.axaml`, `.axaml.cs`, `EditableComponentsListBox.axaml`, `.axaml.cs`, `EditableComponentsListBoxDropHandler.cs` | Avalonia edit canvas, row and component targets, bottom command bar and docked drawer. `WidgetLibraryPanel` adapts the upstream catalog item grid and the distinction between a free drag and a row-targeted addition. The regular classroom window is not the edit canvas. |
+| `ClassIsland.Core/ThemeBase.axaml`, `ClassIsland.Core/Behaviors/WrapPanelAutoResizeBehavior.cs`, `ClassIsland.Core/Controls/TouchDragThumb.axaml` | 960-DIP maximum width, adaptive columns based on a 225-DIP target, touch handle and icon dimensions. The two galleries use their own framework's layouts and accessibility controls. |
+| `ClassIsland/Controls/Components/*Component.axaml.cs` (`ComponentInfo` attributes) | Eleven built-in gallery names, descriptions and Fluent glyphs in `WidgetRegistry`. Content is rendered from the current ClassNEX timetable and saved configuration; no screenshot data is embedded. |

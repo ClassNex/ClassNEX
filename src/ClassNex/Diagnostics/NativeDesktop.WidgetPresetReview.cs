@@ -15,7 +15,7 @@ internal sealed partial class NativeDesktop
             const string original = "默认方案", copy = "自习", renamed = "考试周", fresh = "日常";
             var saved = await Ui(() => AppServices.Settings.Widgets.Select(w => w.Copy()).ToList());
             ComboBox Selection() => Need<ComboBox>(Page, "WidgetPresetSelection");
-            MenuFlyout Menu() => (MenuFlyout)Need<Button>(Page, "WidgetPresetMenu").Flyout;
+            MenuFlyout Menu() => (MenuFlyout)Selection().ContextFlyout;
             MenuFlyoutItem Item(string key) => Menu().Items.OfType<MenuFlyoutItem>().Single(i => AutomationProperties.GetAutomationId(i) == "WidgetPreset" + key);
             ContentDialog? Dialog() => Settings.Content is FrameworkElement { XamlRoot: { } root }
                 ? VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Where(p => p.Child != null).SelectMany(p => Tree(p.Child)).OfType<ContentDialog>().FirstOrDefault() : null;
@@ -24,12 +24,17 @@ internal sealed partial class NativeDesktop
             bool Listed(string name) => Selection().Items.Contains(name);
             async Task Open(string item, string step)
             {
-                await Check(step + "-menu-ready", () => Dialog() == null && !Menu().IsOpen && Need<Button>(Page, "WidgetPresetMenu") is { IsEnabled: true } button && Shown(button), 4000);
-                await Act(step + "-menu", () => new ButtonAutomationPeer(Need<Button>(Page, "WidgetPresetMenu")).Invoke());
-                await Check(step + "-menu-opens", () => Menu().IsOpen && Item(item).IsEnabled && Shown(Item(item)), 4000);
-                await Act(step + "-action", () => new MenuFlyoutItemAutomationPeer(Item(item)).Invoke());
+                await Check(step + "-ready", () => Dialog() == null && !Menu().IsOpen && Selection().IsEnabled && Shown(Selection()), 4000);
+                if (item == "New")
+                    await Act(step + "-action", () => new ButtonAutomationPeer(Need<Button>(Page, "WidgetPresetNew")).Invoke());
+                else
+                {
+                    await Act(step + "-menu", () => Menu().ShowAt(Selection()));
+                    await Check(step + "-menu-opens", () => Menu().IsOpen && Item(item).IsEnabled && Shown(Item(item)), 4000);
+                    await Act(step + "-action", () => new MenuFlyoutItemAutomationPeer(Item(item)).Invoke());
+                }
                 await Check(step + "-dialog-opens", () => Dialog() is { } dialog && Shown(dialog), 4000,
-                    () => $"Menu open: {Menu().IsOpen}; source enabled: {Need<Button>(Page, "WidgetPresetMenu").IsEnabled}; dialog: {Dialog()?.Title ?? "none"}; notice: {Find<InfoBar>(Page, "WidgetPresetStatus")?.Message}");
+                    () => $"Menu open: {Menu().IsOpen}; source enabled: {Selection().IsEnabled}; dialog: {Dialog()?.Title ?? "none"}; notice: {Find<InfoBar>(Page, "WidgetPresetStatus")?.Message}");
             }
             async Task Answer(bool accept, string step)
             {
@@ -95,6 +100,8 @@ internal sealed partial class NativeDesktop
                     Settings.NavigateTo("widgets"); File.WriteAllText(path, damaged); Settings.NavigateTo("widget-layout");
                 });
                 InfoBar Notice() => Need<InfoBar>(Page, "WidgetPresetStatus");
+                await Check("damaged-preset-leaves-real-instances-selectable", () => Find<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton>(Page, "WidgetChip_0") is { IsLoaded: true, IsEnabled: true }, 4000);
+                await Act("open-instance-with-damaged-presets", () => new ToggleButtonAutomationPeer(Need<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton>(Page, "WidgetChip_0")).Toggle());
                 await Check("damaged-presets-leave-the-widget-editor-available", () => Find<ComboBox>(Page, "WidgetPresetSelection") is { IsLoaded: true, IsEnabled: false } && Notice() is { IsOpen: true, ActionButton: Button } &&
                     Find<Slider>(Page, "WidgetFontScale") is { IsEnabled: true } && File.ReadAllText(path) == damaged, 4000);
                 await Snapshot("native-widget-preset-recovery.png", () => Settings.Content, true);

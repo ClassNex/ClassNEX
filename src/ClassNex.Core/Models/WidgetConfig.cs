@@ -1,15 +1,74 @@
+using System.Text.Json.Serialization;
+
 namespace ClassNex.Models;
 
 /// <summary>一个桌面组件的持久化实例配置，类型不适用的可选项会被忽略。</summary>
 public sealed class WidgetConfig
 {
-    /// <summary>复制此组件的设置，包括独立的外观间距。</summary>
-    public WidgetConfig Copy()
+    /// <summary>包括根组件在内的最大嵌套层数。</summary>
+    public const int MaxDepth = 12;
+
+    /// <summary>单个布局可包含的组件实例上限。</summary>
+    public const int MaxNodes = 4096;
+
+    /// <summary>容器中按显示顺序保存的组件；普通组件的旧配置不会新增此字段。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<WidgetConfig>? Children { get; set; }
+
+    /// <summary>轮播和滚动专用参数；未设置时使用容器默认值。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetPlayback? Playback { get; set; }
+
+    /// <summary>用户明确导入的气象观测，始终保留来源和观测时间。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetWeatherReport? Weather { get; set; }
+
+    /// <summary>复制一份独立的组件及其子树，拒绝循环和过大的布局。</summary>
+    public WidgetConfig Copy() => CopyLayout([this])[0];
+
+    /// <summary>复制整套布局；每个实例只能在树中出现一次。</summary>
+    public static List<WidgetConfig> CopyLayout(IEnumerable<WidgetConfig> widgets)
     {
-        var instance = (WidgetConfig)MemberwiseClone();
-        if (Presentation is { } style) instance.Presentation = style with { Margin = style.Margin?.ToArray() };
-        return instance;
+        ArgumentNullException.ThrowIfNull(widgets);
+        var seen = new HashSet<WidgetConfig>();
+        return CopyList(widgets, 1);
+
+        List<WidgetConfig> CopyList(IEnumerable<WidgetConfig> nodes, int depth)
+        {
+            var copies = new List<WidgetConfig>();
+            foreach (var source in nodes)
+            {
+                if (!AcceptNode(source, depth, seen))
+                    throw new InvalidDataException("组件布局无效：组件为空、重复或超过允许的数量、嵌套层数。");
+                var copy = (WidgetConfig)source.MemberwiseClone();
+                if (source.Presentation is { } style) copy.Presentation = style with { Margin = style.Margin?.ToArray() };
+                copy.Children = source.Children is { } children ? CopyList(children, depth + 1) : null;
+                copies.Add(copy);
+            }
+            return copies;
+        }
     }
+
+    /// <summary>检查整个布局是否是具名、无环、在实例与深度限制内的树。</summary>
+    public static bool IsValidLayout(IReadOnlyList<WidgetConfig> widgets) => TryGetLayoutSize(widgets, out _);
+
+    internal static bool TryGetLayoutSize(IReadOnlyList<WidgetConfig> widgets, out int count)
+    {
+        var seen = new HashSet<WidgetConfig>();
+        var valid = widgets != null && Check(widgets, 1);
+        count = seen.Count;
+        return valid;
+
+        bool Check(IReadOnlyList<WidgetConfig> list, int depth)
+        {
+            foreach (var node in list)
+                if (!AcceptNode(node, depth, seen) || node.Children is { } children && !Check(children, depth + 1)) return false;
+            return true;
+        }
+    }
+
+    private static bool AcceptNode(WidgetConfig? node, int depth, HashSet<WidgetConfig> seen) =>
+        node != null && !string.IsNullOrWhiteSpace(node.Type) && depth <= MaxDepth && seen.Count < MaxNodes && seen.Add(node);
 
     /// <summary>组件注册表中的稳定类型键，如 schedule。</summary>
     public string Type { get; set; } = "";
@@ -111,3 +170,20 @@ public sealed class WidgetConfig
 
 /// <summary>浮窗相对于原屏幕工作区的锚点（上/下各左中右）以及物理像素偏移。</summary>
 public sealed record ImportedDockPosition(int Anchor, int OffsetX, int OffsetY, int MonitorIndex);
+
+/// <summary>轮播的循环／随机／往复模式和间隔，以及滚动容器的速度与停顿。</summary>
+public sealed record WidgetPlayback
+{
+    /// <summary>轮换间隔，单位为秒。</summary>
+    public double SlideSeconds { get; init; } = 15;
+    /// <summary>0 循环、1 随机、2 往复。</summary>
+    public int SlideMode { get; init; }
+    /// <summary>启用轮换时的垂直转场；仍尊重系统动画设置。</summary>
+    public bool SlideAnimation { get; init; }
+    /// <summary>滚动速度，单位为逻辑像素每秒。</summary>
+    public double ScrollSpeed { get; init; } = 40;
+    /// <summary>每轮滚动停留的秒数，0 表示不停留。</summary>
+    public double ScrollPause { get; init; } = 10;
+    /// <summary>每轮停住的位置，单位为逻辑像素。</summary>
+    public double ScrollPauseOffset { get; init; }
+}

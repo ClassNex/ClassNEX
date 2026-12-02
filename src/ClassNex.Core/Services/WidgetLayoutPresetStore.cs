@@ -106,7 +106,7 @@ public sealed class WidgetLayoutPresetStore(string filePath)
             using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (stream.Length > Limit) throw Damaged();
             var book = JsonSerializer.Deserialize<Catalog>(stream, Json);
-            if (book is not { Version: 1, Presets.Count: > 0 } || book.Presets.Any(e => e == null || !ValidName(e.Name) || e.Widgets == null || e.Widgets.Any(w => w == null || string.IsNullOrWhiteSpace(w.Type))) ||
+            if (book is not { Version: 1, Presets.Count: > 0 } || book.Presets.Any(e => e == null || !ValidName(e.Name) || e.Widgets == null || !WidgetConfig.IsValidLayout(e.Widgets)) ||
                 book.Presets.Select(e => e.Name).Distinct(Names).Count() != book.Presets.Count || !book.Presets.Any(e => e.Name == book.Active)) throw Damaged();
             if (book.SwitchingTo is not { } pending) return book;
             var target = book.Presets.FirstOrDefault(e => e.Name == pending) ?? throw Damaged();
@@ -131,7 +131,7 @@ public sealed class WidgetLayoutPresetStore(string filePath)
 
     private static InvalidDataException Damaged(Exception? inner = null) => new("布局方案文件为空、已损坏或版本不受支持。原文件和桌面布局均已保留。", inner);
     private static Entry Find(Catalog book, string name) => book.Presets.FirstOrDefault(e => Names.Equals(e.Name, name)) ?? throw new InvalidOperationException("此方案已不存在，请重新打开组件布局。");
-    private static List<WidgetConfig> Copy(IEnumerable<WidgetConfig> widgets) => widgets.Select(w => w.Copy()).ToList();
+    private static List<WidgetConfig> Copy(IEnumerable<WidgetConfig> widgets) => WidgetConfig.CopyLayout(widgets);
     private static bool SameWidgets(IReadOnlyList<WidgetConfig> a, IReadOnlyList<WidgetConfig> b) => JsonSerializer.Serialize(a, Json) == JsonSerializer.Serialize(b, Json);
     private static Catalog InitialCatalog(IReadOnlyList<WidgetConfig> live) => new(1, Initial, [new(Initial, Copy(live))]);
     private static bool ValidName(string? name) => name is { Length: > 0 and <= 64 } && name.Trim() == name && !name.Any(char.IsControl);

@@ -10,17 +10,27 @@ public sealed record WidgetTypeInfo(string Type, string DisplayName, string Desc
 /// <summary>内置桌面组件类型目录；不持有窗口、控件或组件实例。</summary>
 public static class WidgetRegistry
 {
-    /// <summary>当前可供添加的内置类型及其界面元数据。</summary>
-    public static readonly IReadOnlyList<WidgetTypeInfo> Types = new List<WidgetTypeInfo>
-    {
-        new("text", "文本", "显示自定义文本", "\uE198"),
-        new("divider", "分割线", "显示一个分割线，视觉上对组件进行分组", "\uE11C"),
-        new("schedule", "课程表", "显示当前的课程表信息", "\uE2B9"),
-        new("date", "日期", "显示今天的日期和星期", "\uE063"),
-        new("clock", "时间", "显示现在的时间，支持精确到秒", "\uE087"),
-        new("nextclass", "当前 / 下节课", "显示正在上的课或下一节课", "\uE049"),
-        new("countdown", "倒计时", "显示距离某一天的倒计时", "\uE1E0"),
-    };
+    /// <summary>设置与编辑器共用的组件库顺序和 Fluent System Icons 字形。</summary>
+    public static IReadOnlyList<WidgetTypeInfo> CatalogTypes { get; } = Array.AsReadOnly<WidgetTypeInfo>([
+        new("text", "文本", "显示自定义文本。", "\uF323"),
+        new("divider", "分割线", "显示一个分割线，视觉上对组件进行分组。", "\uF023"),
+        new("schedule", "课程表", "显示当前的课程表信息。", "\uE751"),
+        new("date", "日期", "显示今天的日期和星期。", "\uE304"),
+        new("clock", "时钟", "显示现在的时间，支持精确到秒。", "\uE31C"),
+        new("weather", "天气简报", "显示当前的天气概况和气象预警。", "\uF465"),
+        new("countdown", "倒计时", "显示距离某一天的倒计时。", "\uF361"),
+        new("carousel", "轮播容器", "轮播多个组件。", "\uEFC9"),
+        new("scroll", "滚动容器", "滚动显示组件内的内容。", "\uF279"),
+        new("group", "分组容器", "将多个组件组合到一个组件中显示。", "\uE92F"),
+        new("stack", "堆叠容器", "将多个容器堆叠显示。", "\uF04F"),
+    ]);
+
+    /// <summary>包括早期 ClassNEX 布局仍使用的当前／下节课组件。</summary>
+    public static readonly IReadOnlyList<WidgetTypeInfo> Types = Array.AsReadOnly<WidgetTypeInfo>([.. CatalogTypes,
+        new("nextclass", "当前 / 下节课", "显示正在上的课或下一节课。", "\uE751")]);
+
+    /// <summary>此类型是否可以承载子组件。</summary>
+    public static bool IsContainer(string type) => type is "carousel" or "scroll" or "group" or "stack";
 
     /// <summary>通过持久化类型键查找定义；未知键返回 null。</summary>
     public static WidgetTypeInfo? Find(string type) =>

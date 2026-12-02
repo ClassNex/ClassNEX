@@ -12,24 +12,45 @@ public sealed partial class NativeSettingsWindow
 
     private void AddWidgetPresetPicker()
     {
-        var selector = Target("WidgetPresetSelection", "当前布局方案", new ComboBox { MinWidth = 128, MaxWidth = 200, PlaceholderText = "暂不可用" });
+        var selector = Target("WidgetPresetSelection", "配置方案", new ComboBox { Header = "配置方案", MinWidth = 150, MaxWidth = 300, PlaceholderText = "暂不可用" });
         var menu = new MenuFlyout();
-        var more = Target("WidgetPresetMenu", "管理布局方案", new Button { Content = new FontIcon { Glyph = "\uE712", FontSize = 15 }, Flyout = menu });
-        ToolTipService.SetToolTip(more, "管理布局方案");
-        var editors = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        editors.Children.Add(selector); editors.Children.Add(more);
-        Row("布局方案", "切换桌面上的组件及其排列。", editors);
+        selector.ContextFlyout = menu;
+        var header = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
+        header.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        header.RowDefinitions.Add(new() { Height = GridLength.Auto }); header.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        var instruction = Text("以下组件将显示在主界面上，从组件库拖动组件以添加组件。");
+        header.Children.Add(instruction);
+        var editors = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 2 };
+        editors.Children.Add(selector);
+        var refresh = WidgetIconButton("WidgetPresetRefresh", "刷新", "\uE0B5");
+        var create = WidgetIconButton("WidgetPresetNew", "新建…", "\uE00D");
+        var folder = WidgetIconButton("WidgetPresetFolder", "打开配置文件夹…", "\uE88D", () => RunUserAction(() => OpenFolder(SettingsService.DataDirectory)));
+        ToolTipService.SetToolTip(selector, "切换配置方案；右键管理方案。");
+        editors.Children.Add(refresh); editors.Children.Add(create); editors.Children.Add(folder);
+        header.Children.Add(editors);
+        void Arrange(double width)
+        {
+            bool narrow = width < 565;
+            Grid.SetColumnSpan(instruction, narrow ? 2 : 1); Grid.SetColumn(editors, narrow ? 0 : 1);
+            Grid.SetColumnSpan(editors, narrow ? 2 : 1); Grid.SetRow(editors, narrow ? 1 : 0);
+            editors.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        }
+        Arrange(750); header.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
+        _body.Children.Add(header);
         var status = Target("WidgetPresetStatus", "布局方案提示", new InfoBar { Visibility = Visibility.Collapsed, IsClosable = false });
         _body.Children.Add(status);
         WidgetLayoutPresetIndex? index = null;
         bool loading = false;
         var delete = new MenuFlyoutItem();
+        refresh.Click += (_, _) => { CommitInputs(); Load(); };
+        create.Click += (_, _) => Run(() => Name(PresetEdit.New));
 
         bool Here() => !_closed && CurrentPageKey == "widget-layout" && _targets.GetValueOrDefault("WidgetPresetSelection") == selector;
         void Run(Func<Task> action) => RunUserAction(async () =>
         {
             if (!Here()) return;
-            selector.IsEnabled = more.IsEnabled = false;
+            selector.IsEnabled = create.IsEnabled = refresh.IsEnabled = false;
             try { CommitInputs(); await action(); }
             catch (Exception error) when (PresetFailure(error))
             {
@@ -39,14 +60,13 @@ public sealed partial class NativeSettingsWindow
                 if (!visible.IsOpen) ShowPresetStatus(visible, "布局方案操作未完成", error.Message);
                 else if (visible.Message != error.Message) visible.Message += "\n" + error.Message;
             }
-            finally { if (Here()) selector.IsEnabled = more.IsEnabled = index != null; }
+            finally { if (Here()) { selector.IsEnabled = create.IsEnabled = index != null; refresh.IsEnabled = true; } }
         });
         void Item(string id, string title, Func<Task> action, MenuFlyoutItem? item = null)
         {
             item ??= new(); item.Text = title;
             Identify(item, id, title); item.Click += (_, _) => Run(action); menu.Items.Add(item);
         }
-        Item("WidgetPresetNew", "新建方案…", () => Name(PresetEdit.New));
         Item("WidgetPresetCopy", "保存为副本…", () => Name(PresetEdit.Copy));
         Item("WidgetPresetRename", "重命名当前方案…", () => Name(PresetEdit.Rename));
         menu.Items.Add(new MenuFlyoutSeparator());
@@ -59,12 +79,12 @@ public sealed partial class NativeSettingsWindow
             {
                 index = _widgetPresets.Read(_bridge.ReadSettings().Widgets);
                 selector.ItemsSource = index.Names; selector.SelectedItem = index.Active;
-                selector.IsEnabled = more.IsEnabled = true; delete.IsEnabled = index.Names.Count > 1;
+                selector.IsEnabled = create.IsEnabled = true; delete.IsEnabled = index.Names.Count > 1;
                 status.IsOpen = false; status.Visibility = Visibility.Collapsed; status.ActionButton = null;
             }
             catch (Exception error) when (PresetFailure(error))
             {
-                index = null; selector.ItemsSource = null; selector.IsEnabled = more.IsEnabled = false;
+                index = null; selector.ItemsSource = null; selector.IsEnabled = create.IsEnabled = false;
                 var corrupt = error is InvalidDataException;
                 var button = new Button { Content = corrupt ? "备份并恢复…" : "重试" };
                 Identify(button, corrupt ? "WidgetPresetRecover" : "WidgetPresetRetry", (string)button.Content);
@@ -128,7 +148,8 @@ public sealed partial class NativeSettingsWindow
             settings.Widgets = widgets;
             try { _bridge.SaveSettings(); }
             catch { settings.Widgets = previous; throw; }
-            _widgetIndex = 0; _widgetLibrary = false; installed = true;
+            _widgetIndex = 0; _widgetSelected = widgets.Count > 0; _widgetLibrary = !_widgetSelected;
+            _widgetAdvanced = false; _contentTrail.Clear(); installed = true;
         }
         try
         {

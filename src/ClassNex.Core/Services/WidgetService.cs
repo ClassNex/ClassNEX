@@ -20,7 +20,7 @@ public interface IWidgetService
     /// <summary>以默认参数追加启用的实例，并返回其可编辑配置。</summary>
     WidgetConfig Add(string type);
 
-    /// <summary>在原组件之后插入独立副本；已移除的实例不会被复制。</summary>
+    /// <summary>在原组件之后插入独立副本；实例已移除或没有足够空间容纳整棵子树时返回 null。</summary>
     WidgetConfig? Duplicate(WidgetConfig config);
 
     /// <summary>移除指定实例，并使剩余实例的顺序编号连续。</summary>
@@ -53,7 +53,7 @@ public sealed class WidgetService : IWidgetService
     public IReadOnlyList<WidgetConfig> Widgets => _settings().Widgets;
 
     /// <inheritdoc />
-    public IReadOnlyList<WidgetTypeInfo> AvailableTypes => WidgetRegistry.Types;
+    public IReadOnlyList<WidgetTypeInfo> AvailableTypes => WidgetRegistry.CatalogTypes;
 
     /// <inheritdoc />
     public event Action? Changed;
@@ -65,6 +65,9 @@ public sealed class WidgetService : IWidgetService
     /// <inheritdoc />
     public WidgetConfig Add(string type)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(type);
+        if (!WidgetConfig.TryGetLayoutSize(Widgets, out var count) || count >= WidgetConfig.MaxNodes)
+            throw new InvalidOperationException("组件布局无效或已满，不能添加新实例。");
         var list = InDisplayOrder();
         var config = new WidgetConfig
         {
@@ -83,9 +86,10 @@ public sealed class WidgetService : IWidgetService
     /// <inheritdoc />
     public WidgetConfig? Duplicate(WidgetConfig config)
     {
+        if (!Widgets.Contains(config) || !WidgetConfig.TryGetLayoutSize(Widgets, out var total) ||
+            !WidgetConfig.TryGetLayoutSize([config], out var subtree) || subtree > WidgetConfig.MaxNodes - total) return null;
         var list = InDisplayOrder();
         var index = list.IndexOf(config);
-        if (index < 0) return null;
         var copy = config.Copy();
         list.Insert(index + 1, copy);
         Reindex();

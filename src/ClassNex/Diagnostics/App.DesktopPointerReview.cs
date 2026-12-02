@@ -101,14 +101,15 @@ public partial class App
             window.EnterEditMode();
             await Dispatcher.UIThread.InvokeAsync(window.UpdateLayout, DispatcherPriority.Background);
             await HoverAt(Center(), 1);
-            var grip = window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "MoveIslandHandle" && c.IsEffectivelyVisible);
+            var editor = window.Editor!; editor.ShowAppearance(); editor.UpdateLayout();
+            var grip = editor.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "MoveIslandHandle" && c.IsEffectivelyVisible);
             PixelPoint GripCenter() => grip.PointToScreen(new Point(grip.Bounds.Width / 2, grip.Bounds.Height / 2));
             string? hitName = null;
             try
             {
                 await Wait(() =>
                 {
-                    var actual = window.InputHitTest(window.PointToClient(GripCenter())) as Visual;
+                    var actual = editor.InputHitTest(editor.PointToClient(GripCenter())) as Visual;
                     hitName = actual?.GetType().Name + "#" + (actual as Control)?.Name;
                     return actual != null && actual.GetSelfAndVisualAncestors().Contains(grip);
                 }, "The editor handle did not become hit-testable.");
@@ -117,7 +118,8 @@ public partial class App
             {
                 throw new InvalidOperationException($"The editing handle at {GripCenter()} missed; hit={hitName}, local={window.PointToClient(GripCenter())}, window bounds={window.Bounds}, client={window.ClientSize}, pos={window.Position}, island={Island()}.", error);
             }
-            Click(false, "In edit mode the real editing handle intercepts the click even though both pass-through preferences are still enabled", GripCenter());
+            check(settings.IsClickThrough && editor.TryGetPlatformHandle()?.Handle != handle && editor.InputHitTest(editor.PointToClient(GripCenter())) != null,
+                "The independent editor accepts input without disabling the real classroom pass-through preference");
             var editing = Island();
             var goal = MainWindow.ClampIsland(work, editing.Size, new PixelPoint(editing.X, editing.Y + (editing.Y < work.Y + work.Height / 2 ? 72 : -72)));
             check(goal != editing.Position, "The editor drag target is distinguishable from the starting window position");
@@ -132,6 +134,8 @@ public partial class App
             window.ShowNotificationMask(string.Join('\n', Enumerable.Repeat("请收好课本和作业。", 100)));
             await Wait(() => title.Viewport.Height > 0 && title.Extent.Height > title.Viewport.Height + 1 && hover.Opacity >= .999,
                 "An overflowing reminder did not become an unfaded reading surface.");
+            // The preceding native button click can raise its own window when the classroom is not topmost.
+            target.PlaceBehindClassroom();
             Click(false, "An overflowing reminder intercepts input for scrolling instead of clicking the native button underneath");
             window.ShowNotificationMask("准备上课");
             await Wait(() => title.Extent.Height <= title.Viewport.Height + 1, "Short reminder did not release its overflow.");

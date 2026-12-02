@@ -17,8 +17,8 @@ internal sealed partial class NativeDesktop
             var window = host._overlay;
             var before = await Ui(() => (window.IsEditMode, AppServices.Settings.BackgroundOpacity, AppServices.Settings.MainWindowScale));
             var originalWidgets = await Ui(() => AppServices.Settings.Widgets);
-            Button? Entry() => window.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => AutomationProperties.GetName(b) == "桌面外观");
-            Flyout? OpenDrawer() => Entry() is { } b ? FlyoutBase.GetAttachedFlyout(b) as Flyout : null;
+            Button? Entry() => window.Editor?.FindControl<Button>("AppearanceButton");
+            Border? OpenDrawer() => window.Editor?.FindControl<Border>("MainDrawer");
             var nextScale = before.MainWindowScale > 1.2 ? 1.1 : 1.35;
             var nextOpacity = before.BackgroundOpacity > .5 ? .4 : .65;
             try
@@ -27,11 +27,11 @@ internal sealed partial class NativeDesktop
                 await Check("desktop-appearance-button-is-reachable", () => Entry() is { IsEffectivelyVisible: true, Bounds.Width: >= 32 }, 3500);
                 var entry = await Ui(() => Entry()!);
                 await Act("open-desktop-quick-appearance", () => entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
-                await Check("desktop-appearance-opens-with-two-live-sliders", () => OpenDrawer() is { IsOpen: true, Content: StackPanel p } && p.GetVisualDescendants().OfType<Slider>().Count() == 2, 3500);
+                await Check("desktop-appearance-opens-with-two-live-sliders", () => OpenDrawer() is { IsVisible: true } p && p.GetVisualDescendants().OfType<Slider>().Count() == 2, 3500);
                 var immediate = false;
                 await Act("drag-quick-appearance-sliders", () =>
                 {
-                    var p = (StackPanel)OpenDrawer()!.Content!;
+                    var p = OpenDrawer()!;
                     Slider Level(string name) => p.GetVisualDescendants().OfType<Slider>().Single(s => AutomationProperties.GetName(s) == name);
                     Level("主界面缩放").Value = nextScale; Level("背景不透明度").Value = nextOpacity;
                     var root = window.FindControl<LayoutTransformControl>("RootScale")!;
@@ -39,15 +39,19 @@ internal sealed partial class NativeDesktop
                         Math.Abs(window.FindControl<Border>("IslandBackground")!.Opacity - nextOpacity) < .001 &&
                         AppServices.Settings.MainWindowScale == before.MainWindowScale && AppServices.Settings.BackgroundOpacity == before.BackgroundOpacity;
                 });
-                await Check("quick-appearance-previews-before-saving-and-keeps-its-anchor", () => immediate && OpenDrawer()?.IsOpen == true && ReferenceEquals(entry, Entry()) &&
+                await Check("quick-appearance-previews-before-saving-and-keeps-its-anchor", () => immediate && OpenDrawer()?.IsVisible == true && ReferenceEquals(entry, Entry()) &&
                     SettingsService.Load() is { } saved && Math.Abs(saved.MainWindowScale - nextScale) < .001 && Math.Abs(saved.BackgroundOpacity - nextOpacity) < .001, 4000);
-                await Act("close-desktop-appearance", () => OpenDrawer()!.Hide());
+                await Act("close-desktop-appearance", () => window.Editor!.CloseDrawer());
                 var clock = new WidgetConfig { Type = "clock", ShowSeconds = true };
                 await Act("arrange-quick-row-actions", () => { AppServices.Settings.Widgets = [clock, new() { Type = "date", Order = 1 }]; AppServices.SaveSettings(); });
                 MenuItem RowItem(string caption)
                 {
-                    var handle = window.GetVisualDescendants().OfType<TextBlock>().Single(h => ReferenceEquals(h.Tag, clock));
-                    var item = ((Panel)handle.Parent!).Children.OfType<Button>().Select(b => b.Flyout).OfType<MenuFlyout>().Single();
+                    var editor = window.Editor!;
+                    var handle = editor.GetVisualDescendants().OfType<Border>().Single(h => ReferenceEquals(h.Tag, clock));
+                    handle.Focus();
+                    var more = editor.GetVisualDescendants().OfType<Button>().Single(b => ReferenceEquals(b.Tag, clock) && AutomationProperties.GetName(b) == "更多组件操作");
+                    if (more.Flyout is not MenuFlyout { IsOpen: true }) more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var item = (MenuFlyout)more.Flyout!;
                     return item.Items.OfType<MenuItem>().Single(i => Equals(i.Header, caption));
                 }
                 await Act("move-clock-to-new-row-from-desktop", () => RowItem("移到新的一行").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
@@ -58,7 +62,7 @@ internal sealed partial class NativeDesktop
             }
             finally
             {
-                await Ui(() => { OpenDrawer()?.Hide(); if (!before.IsEditMode) window.ExitEditMode();
+                await Ui(() => { window.Editor?.CloseDrawer(); if (!before.IsEditMode) window.ExitEditMode();
                     AppServices.Settings.Widgets = originalWidgets; AppServices.Settings.MainWindowScale = before.MainWindowScale; AppServices.Settings.BackgroundOpacity = before.BackgroundOpacity; AppServices.SaveSettings(); return true; });
             }
         }

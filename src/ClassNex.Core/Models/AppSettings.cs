@@ -167,6 +167,7 @@ public sealed class AppSettings : IJsonOnDeserializing, IJsonOnDeserialized
     void IJsonOnDeserialized.OnDeserialized()
     {
         Widgets ??= CreateDefaultWidgets();
+        if (!WidgetConfig.IsValidLayout(Widgets)) throw new System.Text.Json.JsonException("组件布局超出限制或包含无效组件。原文件未更改。");
         if (WidgetLayoutVersion >= SplitClockLayout) return;
 
         if (Widgets.Any(w => w.Type == "date") && !Widgets.Any(w => w.Type == "clock"))

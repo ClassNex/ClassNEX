@@ -1,6 +1,8 @@
 using ClassNex.Models;
 using ClassNex.Services;
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
+using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
@@ -10,18 +12,41 @@ namespace ClassNex.WinUI;
 public sealed partial class NativeSettingsWindow
 {
     private int _widgetIndex;
-    private bool _widgetLibrary;
+    private bool _widgetLibrary = true;
+    private bool _widgetSelected;
+    private bool _widgetAdvanced;
     private bool _widgetListView;
+    private double _widgetStripHeight = 64;
     private const string WidgetTypeFormat = "ClassNEX.WidgetType";
     private string _widgetShape = "";
-    private static string WidgetShape(AppSettings s) => string.Join(';', s.Widgets.Select(w => $"{w.Row}:{w.Order}:{w.Type}:{w.IsEnabled}"));
+    private static string WidgetShape(AppSettings s)
+    {
+        var text = new StringBuilder();
+        int nodes = 0;
+        void Observe(List<WidgetConfig> widgets, int depth)
+        {
+            foreach (var w in widgets)
+            {
+                if (++nodes > WidgetConfig.MaxNodes) return;
+                text.Append(RuntimeHelpers.GetHashCode(w)).Append(':').Append(w.Row).Append(':').Append(w.Order).Append(':').Append(w.Type)
+                    .Append(w.IsEnabled ? '+' : '-').Append(';');
+                if (w.Children is not { Count: > 0 } children || depth >= WidgetConfig.MaxDepth) continue;
+                text.Append('['); Observe(children, depth + 1); text.Append(']');
+            }
+        }
+        Observe(s.Widgets, 1);
+        return text.ToString();
+    }
     private static void Reindex(List<WidgetConfig> list) { for (var i = 0; i < list.Count; ++i) list[i].Order = i; }
 
     public void SelectWidget(int index)
     {
         CommitInputs();
+        _contentTrail.Clear();
         _widgetIndex = index;
         _widgetLibrary = false;
+        _widgetSelected = true;
+        _widgetAdvanced = false;
         if (CurrentPageKey == "widget-layout") RenderPage();
     }
 
@@ -36,29 +61,25 @@ public sealed partial class NativeSettingsWindow
         var settings = _bridge.ReadSettings();
         _widgetShape = WidgetShape(settings);
         _widgetIndex = Math.Clamp(_widgetIndex, 0, Math.Max(0, settings.Widgets.Count - 1));
-        AddWidgetPresetPicker();
-        CommandRow("EditDesktop", "在桌面上编辑", "进入编辑模式", NativeSettingsKeys.EditOverlay);
-        var layout = new Grid { ColumnSpacing = 16, RowSpacing = 8 };
-        layout.ColumnDefinitions.Add(new()); layout.ColumnDefinitions.Add(new());
-        layout.RowDefinitions.Add(new() { Height = GridLength.Auto }); layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        var master = new StackPanel { Spacing = 6 }; var inspector = new StackPanel { Spacing = 6 };
-        layout.Children.Add(master); layout.Children.Add(inspector); _body.Children.Add(layout);
-        void Arrange(double width) { var wide = width >= 690; layout.ColumnDefinitions[0].Width = wide ? new GridLength(_widgetListView ? 240 : Math.Clamp(width * .40, 280, 440)) : new GridLength(1, GridUnitType.Star); layout.ColumnDefinitions[1].Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0); Grid.SetColumn(inspector, wide ? 1 : 0); Grid.SetRow(inspector, wide ? 0 : 1); layout.ColumnSpacing = wide ? 16 : 0; }
-        Arrange(0); layout.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
-        var orderHeader = new Grid { ColumnSpacing = 6 };
-        orderHeader.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        orderHeader.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        orderHeader.Children.Add(Text("桌面组件", "SubtitleTextBlockStyle"));
-        var viewMode = Target("WidgetOrderMode", "排列视图", new ComboBox { ItemsSource = new[] { "按行排列", "顺序列表" }, SelectedIndex = _widgetListView ? 1 : 0, MinWidth = 100 });
-        viewMode.SelectionChanged += (_, _) => { if (viewMode.SelectedIndex < 0 || _widgetListView == (viewMode.SelectedIndex == 1)) return; CommitInputs(); _widgetListView = viewMode.SelectedIndex == 1; RenderPage(); };
-        Grid.SetColumn(viewMode, 1); orderHeader.Children.Add(viewMode); master.Children.Add(orderHeader);
         var sorted = WidgetConfig.InDisplayOrder(settings.Widgets).ToList();
         var rows = sorted.Select(w => w.Row).Distinct().ToList();
+        if (sorted.Count == 0) { _widgetLibrary = true; _widgetSelected = false; }
+        AddWidgetPresetPicker();
+        var master = new StackPanel();
+        var viewport = Target("WidgetPreview", "当前主界面布局", new ScrollViewer
+        {
+            Content = master, Height = _widgetStripHeight, IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            ContextFlyout = WidgetLayoutMenu()
+        });
+        _body.Children.Add(viewport);
+        AddWidgetSplitter(viewport);
         void Add(string type, int row, int? before = null) => ChangeWidgetLayout(v =>
         {
-            if (WidgetRegistry.Find(type) == null || !v.SequenceEqual(sorted)) return;
+            if (WidgetRegistry.Find(type) == null || !v.SequenceEqual(sorted) || WidgetTree(v).Count() >= WidgetConfig.MaxNodes) return;
             _widgetIndex = before ?? (v.FindLastIndex(w => w.Row == row) + 1);
-            v.Insert(_widgetIndex, new() { Type = type, Row = row }); _widgetLibrary = false;
+            v.Insert(_widgetIndex, new() { Type = type, Row = row }); _widgetLibrary = false; _widgetSelected = true; _widgetAdvanced = false;
         });
         void AppendSelected(string type) => Add(type, sorted.Count == 0 ? 0 : sorted[_widgetIndex].Row);
         if (!_widgetListView) AddWidgetRows(master, sorted, Add);
@@ -80,7 +101,7 @@ public sealed partial class NativeSettingsWindow
             if (indices.SequenceEqual(Enumerable.Range(0, sorted.Count))) return;
             ChangeWidgetLayout(v =>
             {
-                if (v.Count != indices.Length) return;
+                if (!v.SequenceEqual(sorted) || v.Count != indices.Length) return;
                 var destination = Array.IndexOf(indices, dragIndex);
                 if (dragIndex >= 0 && destination >= 0) v[dragIndex].Row = v[destination].Row;
                 var reordered = indices.Select(i => v[i]).ToList();
@@ -100,61 +121,51 @@ public sealed partial class NativeSettingsWindow
                 for (var i = 0; i < sorted.Count; ++i)
                     if (list.ContainerFromIndex(i) is ListViewItem item && e.GetPosition(item).Y is var y && y < item.ActualHeight)
                     { row = sorted[i].Row; position = i + (y >= item.ActualHeight / 2 ? 1 : 0); break; }
-                if (await e.DataView.GetDataAsync(WidgetTypeFormat) is string type) Add(type, row, position);
+                if (await e.DataView.GetDataAsync(WidgetTypeFormat) is string type && !_closed && list.IsLoaded) Add(type, row, position);
             }
             finally { deferral.Complete(); }
         };
         master.Children.Add(list);
         }
-        if (sorted.Count>0)
+        if (_widgetListView && sorted.Count>0 && !_widgetLibrary)
         {
-            var index=_widgetIndex; var actions=Target("WidgetActions","组件操作",new StackPanel{Orientation=Orientation.Horizontal,Spacing=2}); master.Children.Add(actions);
+            var index=_widgetIndex; var actions=Target("WidgetActions","组件操作",new StackPanel{Orientation=Orientation.Horizontal,Spacing=2}); _body.Children.Add(actions);
             void Tool(string id,string label,string glyph,bool enabled,Action action){var b=ActionButton(id,label,action); b.Content=new FontIcon { Glyph=glyph, FontSize=16 }; b.MinWidth=32;b.Padding=new Thickness(5);b.IsEnabled=enabled;ToolTipService.SetToolTip(b,label);actions.Children.Add(b);}
             void Move(int offset)=>ChangeWidgetLayout(v=>{var w=v[index];_widgetIndex=index+offset;w.Row=v[_widgetIndex].Row;v.RemoveAt(index);v.Insert(_widgetIndex,w);});
             Tool("WidgetUp","上移","\uE70E",index>0,()=>Move(-1)); Tool("WidgetDown","下移","\uE70D",index+1<sorted.Count,()=>Move(1));
-            Tool("WidgetCopy","创建副本","\uE8C8",true,()=>ChangeWidgetLayout(v=>{v.Insert(index+1,v[index].Copy());_widgetIndex=index+1;}));
+            Tool("WidgetCopy","创建副本","\uE8C8",WidgetTree(sorted).Count() + WidgetTree([sorted[index]]).Count() <= WidgetConfig.MaxNodes,()=>ChangeWidgetLayout(v=>{v.Insert(index+1,v[index].Copy());_widgetIndex=index+1;}));
             Tool("WidgetRemove","移除组件","\uE74D",true,()=>ChangeWidgetLayout(v=>v.RemoveAt(index)));
         }
-        else master.Children.Add(SettingCaption("从组件库添加第一个组件。"));
-        var tabs = Target("WidgetLibrary", "组件库与设置", new SelectorBar());
-        var library = new SelectorBarItem { Text="组件库" }; var properties=new SelectorBarItem { Text="组件设置",IsEnabled=sorted.Count>0 };
-        tabs.Items.Add(library); tabs.Items.Add(properties); tabs.SelectedItem = sorted.Count==0 || _widgetLibrary ? library : properties;
-        tabs.SelectionChanged+=(_,_)=>{ var show=tabs.SelectedItem==library; if(show==_widgetLibrary)return;CommitInputs();_widgetLibrary=show;RenderPage();}; inspector.Children.Add(tabs);
-        var pageBody=_body;
-        try
+        var tabs = Target("WidgetLibrary", "组件库与设置", new SelectorBar { HorizontalAlignment = HorizontalAlignment.Stretch });
+        var library = new SelectorBarItem { Text="组件库" }; var properties=new SelectorBarItem { Text="组件设置" }; var advanced = new SelectorBarItem { Text="高级设置" };
+        tabs.Items.Add(library);
+        if (_widgetSelected) { tabs.Items.Add(properties); tabs.Items.Add(advanced); }
+        tabs.SelectedItem = _widgetLibrary ? library : _widgetAdvanced ? advanced : properties;
+        tabs.SelectionChanged += (_, _) =>
         {
-            _body=inspector;
-            if (tabs.SelectedItem==library)
+            if (tabs.SelectedItem == null || !tabs.IsLoaded) return;
+            CommitInputs(); _widgetLibrary = tabs.SelectedItem == library; _widgetAdvanced = tabs.SelectedItem == advanced; RenderPage();
+        };
+        _body.Children.Add(tabs);
+        if (_widgetLibrary) { AddWidgetCatalog(AppendSelected); return; }
+        var chosen = _widgetIndex;
+        if (_widgetAdvanced) { WidgetAppearance(s => SelectedWidgetContent(WidgetConfig.InDisplayOrder(s.Widgets).ElementAt(chosen))); return; }
+        var destinations=rows.Select((_,i)=>$"第 {i+1} 行").Append("移到新的一行").ToArray();
+        Choice("WidgetRow", "所在行", destinations,
+            s=>rows.IndexOf(WidgetConfig.InDisplayOrder(s.Widgets).ElementAt(chosen).Row),
+            (s,value)=>
             {
-                foreach(var info in WidgetRegistry.Types)
-                {
-                    var button=ActionButton("WidgetAdd_"+info.Type,"添加"+info.DisplayName,()=>AppendSelected(info.Type));
-                    button.Content=new FontIcon{Glyph="\uE710",FontSize=14}; ToolTipService.SetToolTip(button,"添加"+info.DisplayName);
-                    var row=MakeSettingRow(info.DisplayName,info.Description,button); row.CanDrag=true;row.DragStarting+=(_,e)=>{e.AllowedOperations=DataPackageOperation.Copy;e.Data.SetData(WidgetTypeFormat,info.Type);};_body.Children.Add(row);
-                }
-            }
-            else
-            {
-                var index=_widgetIndex;
-                var destinations=rows.Select((_,i)=>$"第 {i+1} 行").Append("移到新的一行").ToArray();
-                Choice("WidgetRow", "所在行", destinations,
-                    s=>rows.IndexOf(WidgetConfig.InDisplayOrder(s.Widgets).ElementAt(index).Row),
-                    (s,value)=>
-                    {
-                        if (value < 0 || value > rows.Count) return;
-                        var moved = WidgetConfig.MoveToRowEnd(s.Widgets, sorted[index], value < rows.Count ? rows[value] : null);
-                        if (moved >= 0) { _widgetIndex = moved; _widgetShape = "!"; }
-                    });
-                WidgetProperties(index,sorted[index].Type);
-            }
-        }
-        finally{_body=pageBody;}
-        ActionRow("WidgetsReset", "恢复默认布局", "恢复默认", ConfirmWidgetReset);
+                if (value < 0 || value > rows.Count) return;
+                var moved = WidgetConfig.MoveToRowEnd(s.Widgets, sorted[chosen], value < rows.Count ? rows[value] : null);
+                if (moved >= 0) { _widgetIndex = moved; _widgetShape = "!"; }
+            });
+        WidgetContents(sorted[chosen], WidgetProperties);
     }
 
-    private void WidgetProperties(int index, string type)
+    private void WidgetProperties(WidgetConfig instance)
     {
-            WidgetConfig Get(AppSettings s) => WidgetConfig.InDisplayOrder(s.Widgets).ElementAt(index);
+            WidgetConfig Get(AppSettings _) => instance;
+            var type = instance.Type;
             Switch("WidgetEnabled", "启用该组件", s => Get(s).IsEnabled, (s, v) => Get(s).IsEnabled = v);
             Choice("WidgetDisplayWhen", "显示时段", ["始终显示", "仅上课时", "仅课间时", "仅活动时", "仅当天无课时"],
                 s => Enum.IsDefined(Get(s).DisplayWhen) ? (int)Get(s).DisplayWhen : 0, (s, v) => Get(s).DisplayWhen = (WidgetDisplayWhen)v);
@@ -189,7 +200,6 @@ public sealed partial class NativeSettingsWindow
                     Switch("WidgetCountdownAccent", "使用强调色", s => Get(s).UseCountdownAccent, (s, v) => Get(s).UseCountdownAccent = v);
                     break;
             }
-            WidgetAppearance(Get);
     }
 
     private async void ConfirmWidgetReset()

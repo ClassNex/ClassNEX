@@ -12,6 +12,16 @@ public sealed partial class NativeSettingsWindow
 
     private void AddPageHeading(Destination destination)
     {
+        if (destination.Key == "widget-layout")
+        {
+            var title = Text("组件", "TitleTextBlockStyle");
+            title.IsTabStop = true;
+            title.AllowFocusOnInteraction = false;
+            Identify(title, "SettingsPageTitle", "组件");
+            _body.Children.Add(title);
+            _pageHeading = title;
+            return;
+        }
         if (destination.Parent is { } parentKey)
         {
             var parent = Destinations.Single(item => item.Key == parentKey);

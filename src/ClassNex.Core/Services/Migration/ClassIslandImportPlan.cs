@@ -17,7 +17,8 @@ public sealed class ClassIslandImportPlan
     /// <summary>此次选择的来源。</summary>
     public ClassIslandSource Source { get; }
     /// <summary>已识别的可迁移组件实例数，重复实例分别计数。</summary>
-    public int WidgetCount => Widgets.Count;
+    public int WidgetCount => Count(Widgets);
+    private static int Count(List<WidgetConfig> widgets) => widgets.Count + widgets.Sum(w => w.Children is { } nested ? Count(nested) : 0);
     /// <summary>不受支持的组件或模式数量。</summary>
     public int SkippedWidgetCount { get; internal set; }
     /// <summary>转成 CSES 的本地档案数。</summary>
