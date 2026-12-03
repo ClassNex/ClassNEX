@@ -28,9 +28,13 @@ dotnet run --project src/ClassNex/ClassNex.csproj --no-build
 
 每次分支推送和 PR 都通过 GitHub Actions 构建桌面与集控服务端。`26w*` 版本标签走独立的打包、校验与发布流程；普通提交不会创建 Release。
 
-### Windows 公开签名（维护者）
+### Windows 发布签名
 
-正式 ZIP 内的根启动器和 `app-<版本>-0/ClassNex.exe` 必须都使用同一获准的公开发布者签名并取得 SHA-256 时间戳。工作流先验这两份文件，再生成 `files.json`，并重验 ZIP 内的签名及清单。任何一步失败都不发布，不回退到未签名包。手动运行时留空 `release_tag` 只生成明确标记的未签名测试产物，不获得签名权限。此策略不改变已有标签、Release 或已下载文件；有效签名也不能保证 Windows 不再显示任何安全提示。
+`26wNNx_Alpha` 标签发布预发布版；不带 `_Alpha` 的 `26wNNx` 标签发布正式版。两个渠道均由 Actions 给启动器和客户端签名、加时间戳、生成并复核清单，再把 ZIP 上传到 GitHub Releases。普通推送不发版；手动打包留空 `release_tag` 时只生成未签名测试产物。
+
+没有设置仓库变量 `WINDOWS_PUBLISHER_SUBJECT` 时，每次发布使用一次性的自签名代码签名证书。私钥不可导出，签完即删除；只在临时 Windows 运行器上信任公钥以校验签名，用户不必安装证书。发布页提供证书指纹与 ZIP 的 SHA-256。自签名不代表发布者身份已获第三方验证，也不会消除 Windows 安全提示。
+
+配置了 `WINDOWS_PUBLISHER_SUBJECT` 后，两类发布都必须使用下述公开签名流程；公开签名失败不会自动降级为自签名，也不会上传未签名文件。
 
 首次启用需要仓库和 Azure 管理员完成以下配置；仅合入工作流并不会创建身份，也不会签发证书：
 
@@ -39,7 +43,7 @@ dotnet run --project src/ClassNex/ClassNex.csproj --no-build
 3. 创建 GitHub Environment `windows-signing`，只放行受保护的 `26w*` 标签和用于恢复的 `main`；配置独立审核人、禁止自行批准和管理员绕过。审核人同时核对提交和请求签名的工作流，而非只看任务名称。OIDC 颁发者为 `https://token.actions.githubusercontent.com`、受众为 `api://AzureADTokenExchange`，Azure 联合身份必须绑定本仓库的这个环境，不能信任整个组织或普通分支。如按工作流限定身份，将 `job_workflow_ref` 纳入 `sub`，匹配 `ClassNex/ClassNEX/.github/workflows/sign-windows.yml@refs/tags/<获准标签>`（恢复单独匹配 `refs/heads/main`）；按仓库实际名称或不可变 ID 核对完整 claim。环境审批与标签保护不可用 YAML 中的检查替代。
 4. Environment 的 Actions **Variables**：`AZURE_CLIENT_ID`、`AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID`、`ARTIFACT_SIGNING_ENDPOINT`（账户所在区域的 HTTPS 端点）、`ARTIFACT_SIGNING_ACCOUNT`、`ARTIFACT_SIGNING_PROFILE`、`WINDOWS_SIGNING_PROFILE_OID`（此 Public Trust 配置[专属的 EKU](https://learn.microsoft.com/azure/artifact-signing/concept-certificate-management#certificate-profile-eku)，不是服务的公共 OID）。仓库级 Variable `WINDOWS_PUBLISHER_SUBJECT` 必须是经独立核准的 Windows `SignerCertificate.Subject` 完整 DN，含大小写和顺序，供签名与打包两侧核对；不要从本次候选包自动取值，也不要设置同名 Environment 覆盖。以上均不需要 Azure 客户端密码、个人 GitHub 令牌或证书文件。
 
-只有明确获准的新 `26wNNx_Alpha` 标签才触发公开发布。恢复只能从 `main` 派发、指定已存在且属于派发提交历史的未发布 Alpha 标签；仍要经过相同的身份和签名检查。审批前核对原标签、实际提交和证书配置。不要用“重新运行”覆盖已有 Release。
+只推送明确获准的新版本标签。恢复只能从 `main` 派发、指定已存在且属于派发提交历史的未发布标签，使用相同的签名策略。不要用“重新运行”覆盖已有 Release。
 
 仓库保留客户端、集控服务端、构建和发布所需文件与许可证。用户数据、部署配置、内部记录、测试资料和本地产物不入库。
 

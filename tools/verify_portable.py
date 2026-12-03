@@ -79,7 +79,7 @@ def verify_executable(image, expected_version=None):
     return result
 
 
-def inspect(path, release_version=None):
+def inspect(path, release_version=None, channel="alpha"):
     with ZipFile(path) as archive:
         entries = archive.infolist()
         seen = set()
@@ -103,7 +103,8 @@ def inspect(path, release_version=None):
         require(re.fullmatch(r"[a-zA-Z0-9_.-]+", version) and str(number).isdecimal(), "Invalid package version or number")
         if release_version is not None:
             require(version == release_version and number == "0", f"Expected release {release_version}, package number 0")
-            require(path.name == f"ClassNEX-{release_version}-Alpha-win-x64.zip", "Unexpected release ZIP filename")
+            suffix = "-Alpha" if channel == "alpha" else ""
+            require(path.name == f"ClassNEX-{release_version}{suffix}-win-x64.zip", "Unexpected release ZIP filename")
         payload = f"app-{version}-{number}"
         roots = {e.filename.rstrip("/").split("/")[0] for e in entries}
         require(roots == {payload, "ClassNex.exe", "PackageType", "files.json"}, "Expected exactly the four portable root entries")
@@ -161,5 +162,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Verify a ClassNEX portable ZIP; defaults to the refactor candidate format. No extraction or network access.")
     parser.add_argument("archive", type=Path)
     parser.add_argument("--release-version", help="Verify a release ZIP against the expected desktop version instead of a candidate commit.")
+    parser.add_argument("--channel", choices=("alpha", "stable"), default="alpha")
     args = parser.parse_args()
-    print(json.dumps(inspect(args.archive, args.release_version), ensure_ascii=False, indent=2))
+    print(json.dumps(inspect(args.archive, args.release_version, args.channel), ensure_ascii=False, indent=2))

@@ -48,7 +48,7 @@ jobs:
           if ($env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF_TYPE -ceq 'tag') { $tag = $env:GITHUB_REF_NAME }
           elseif ($env:GITHUB_EVENT_NAME -ceq 'workflow_dispatch' -and $env:GITHUB_REF -ceq 'refs/heads/main') { $tag = $env:REQUESTED_TAG }
           else { throw 'Only tag pushes and recovery from main are eligible for signing.' }
-          if ($tag -cnotmatch '\A26w[0-9]{2}[a-z]_Alpha\z' -or $env:SOURCE_SHA -cnotmatch '\A[0-9a-f]{40}\z' -or $env:BINARIES -notmatch '\A[1-9][0-9]*\z') { throw 'Invalid signing inputs.' }
+          if ($tag -cnotmatch '\A26w[0-9]{2}[a-z](_Alpha)?\z' -or $env:SOURCE_SHA -cnotmatch '\A[0-9a-f]{40}\z' -or $env:BINARIES -notmatch '\A[1-9][0-9]*\z') { throw 'Invalid signing inputs.' }
           if ($env:GITHUB_REF_PROTECTED -ne 'true') { throw 'The triggering ref is not protected.' }
           $commit = git rev-parse --verify "refs/tags/${tag}^{commit}"
           if ($LASTEXITCODE -ne 0 -or $commit -cne $env:SOURCE_SHA) { throw 'Release tag does not match the build.' }

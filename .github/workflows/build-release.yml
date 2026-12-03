@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Recover an unpublished Alpha tag from main; leave empty for a build only'
+        description: 'Recover an unpublished release tag from main; leave empty for a build only'
         type: string
         required: false
         default: ''
@@ -44,9 +44,9 @@ jobs:
           $tag = ''
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') {
             $tag = $env:GITHUB_REF_NAME
-            if ($tag -cnotmatch '\A26w[0-9]{2}[a-z]_Alpha\z') { throw 'Invalid Alpha release tag.' }
+            if ($tag -cnotmatch '\A26w[0-9]{2}[a-z](_Alpha)?\z') { throw 'Invalid desktop release tag.' }
           } elseif ($env:REQUESTED_TAG) {
-            if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $env:GITHUB_REF -cne 'refs/heads/main' -or $env:REQUESTED_TAG -cnotmatch '\A26w[0-9]{2}[a-z]_Alpha\z') { throw 'Recovery requires an existing Alpha tag and a dispatch from main.' }
+            if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $env:GITHUB_REF -cne 'refs/heads/main' -or $env:REQUESTED_TAG -cnotmatch '\A26w[0-9]{2}[a-z](_Alpha)?\z') { throw 'Recovery requires an existing release tag and a dispatch from main.' }
             $tag = $env:REQUESTED_TAG
             $commit = git rev-parse --verify "refs/tags/${tag}^{commit}"
             if ($LASTEXITCODE -ne 0 -or !$commit) { throw "Tag not found: $tag" }
@@ -151,7 +151,7 @@ jobs:
 
   sign:
     needs: build
-    if: github.repository == 'ClassNex/ClassNEX' && ((github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''))
+    if: github.repository == 'ClassNex/ClassNEX' && vars.WINDOWS_PUBLISHER_SUBJECT != '' && needs.build.outputs.release_tag != ''
     permissions:
       actions: read
       contents: read
@@ -163,10 +163,14 @@ jobs:
 
   package:
     needs: [build, sign]
+    if: >-
+      !cancelled() && github.repository == 'ClassNex/ClassNEX' && needs.build.result == 'success' && needs.build.outputs.release_tag != '' &&
+      ((vars.WINDOWS_PUBLISHER_SUBJECT == '' && needs.sign.result == 'skipped') || (vars.WINDOWS_PUBLISHER_SUBJECT != '' && needs.sign.result == 'success'))
     runs-on: windows-latest
     outputs:
       archive: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.verify.outputs.sha256 }}
+      self_signed_cert: ${{ steps.self_sign.outputs.fingerprint }}
     env:
       RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
       SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
@@ -175,7 +179,7 @@ jobs:
       - name: Load the approved tag or dispatch packaging policy
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.sign.outputs.policy_sha }}
+          ref: ${{ needs.sign.outputs.policy_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Restore only the license texts from the built commit
@@ -198,25 +202,52 @@ jobs:
           foreach ($path in 'files.json','ClassNex.exe',"app-$ver-0/ClassNex.exe") {
             if (Test-Path -LiteralPath (Join-Path $root $path)) { throw "Unexpected file in portable layout: $path" }
           }
-      - name: Add only the two signed executables
+      - name: Retrieve the two entry points for the selected signing mode
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.sign.outputs.signed_binaries }}
+          artifact-ids: ${{ needs.sign.outputs.signed_binaries || needs.build.outputs.binaries }}
           path: ${{ runner.temp }}/portable
           merge-multiple: true
           digest-mismatch: error
+      - name: Sign both executables with a release-specific certificate
+        id: self_sign
+        if: env.PUBLISHER == ''
+        shell: pwsh
+        run: |
+          $ver = $env:RELEASE_TAG.Split('_')[0]
+          $root = Join-Path $env:RUNNER_TEMP 'portable'
+          $subject = 'CN=ClassNEX Self-Signed Release'
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -KeyLength 3072
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (!$sdk) { throw 'Windows SDK SignTool not found.' }
+          $public = [Security.Cryptography.X509Certificates.X509Certificate2]::new($cert.RawData)
+          $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
+          $store.Open('ReadWrite'); try { $store.Add($public) } finally { $store.Close() }
+          try {
+            foreach ($relative in 'ClassNex.exe',"app-$ver-0/ClassNex.exe") {
+              $path = Join-Path $root $relative
+              & $sdk.FullName sign /fd SHA256 /sha1 $cert.Thumbprint /tr http://timestamp.digicert.com /td SHA256 $path
+              if ($LASTEXITCODE) { throw "Signing failed: $relative" }
+              $sig = Get-AuthenticodeSignature -LiteralPath $path
+              if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint -or !$sig.TimeStamperCertificate) { throw "Signature verification failed: $relative" }
+            }
+          } finally { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey }
+          "PUBLISHER=$subject" >> $env:GITHUB_ENV
+          "fingerprint=$($cert.GetCertHashString('SHA256'))" >> $env:GITHUB_OUTPUT
       - name: Verify staged signatures, write hashes, then verify the final ZIP
         id: verify
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'portable'
           $ver = $env:RELEASE_TAG.Split('_')[0]
-          $zip = Join-Path $env:RUNNER_TEMP "ClassNEX-$ver-Alpha-win-x64.zip"
+          $label = $env:RELEASE_TAG.Replace('_','-')
+          $zip = Join-Path $env:RUNNER_TEMP "ClassNEX-$label-win-x64.zip"
           ./tools/verify_windows_signatures.ps1 -PackageRoot $root -Version $ver -ExpectedPublisher $env:PUBLISHER
           python -I tools/make_files_json.py $root $ver 0
           if ($LASTEXITCODE -ne 0) { throw 'Cannot generate the signed-file manifest.' }
           [IO.Compression.ZipFile]::CreateFromDirectory($root, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
-          python -I tools/verify_portable.py $zip --release-version $ver
+          $channel = if ($label -ceq $ver) { 'stable' } else { 'alpha' }
+          python -I tools/verify_portable.py $zip --release-version $ver --channel $channel
           if ($LASTEXITCODE -ne 0) { throw 'Portable package verification failed.' }
           ./tools/verify_windows_signatures.ps1 -Archive $zip -Version $ver -ExpectedPublisher $env:PUBLISHER
           "sha256=$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
@@ -231,6 +262,7 @@ jobs:
 
   release:
     needs: [build, package]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.package.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -258,15 +290,24 @@ jobs:
           RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
           VERIFIED_SHA256: ${{ needs.package.outputs.sha256 }}
+          SELF_SIGNED_CERT: ${{ needs.package.outputs.self_signed_cert }}
         run: |
           set -euo pipefail
           test -f RELEASE_NOTES.md && test ! -L RELEASE_NOTES.md || { echo 'Expected release notes from a regular tracked file.'; exit 1; }
           git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
           test "$(git rev-parse --verify 'FETCH_HEAD^{commit}')" = "$SOURCE_SHA" || { echo 'Release tag no longer points to the built commit.'; exit 1; }
-          VER="${RELEASE_TAG%%_*}"
-          ASSET="$RUNNER_TEMP/verified-release/ClassNEX-${VER}-Alpha-win-x64.zip"
+          ASSET="$RUNNER_TEMP/verified-release/ClassNEX-${RELEASE_TAG/_/-}-win-x64.zip"
           test -s "$ASSET"
           test "$(sha256sum "$ASSET" | cut -d' ' -f1)" = "$VERIFIED_SHA256"
           existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
           if grep -Fxq -- "$RELEASE_TAG" <<< "$existing"; then echo 'Release or draft already exists; refusing to publish.'; exit 1; fi
-          gh release create "$RELEASE_TAG" "$ASSET" --verify-tag --title "ClassNEX $RELEASE_TAG" --notes-file RELEASE_NOTES.md --prerelease --repo "$GITHUB_REPOSITORY"
+          if [[ -n "$SELF_SIGNED_CERT" ]]; then
+            [[ "$SELF_SIGNED_CERT" =~ ^[A-F0-9]{64}$ ]]
+            printf '\n> 本包使用项目自签名，不是 Windows 公共信任签名；Windows 仍可能提示未知发布者。无需安装证书。\n> 证书 SHA-256：`%s`  \n> ZIP SHA-256：`%s`\n' "$SELF_SIGNED_CERT" "$VERIFIED_SHA256" >> RELEASE_NOTES.md
+          fi
+          flags=()
+          if [[ "$RELEASE_TAG" == *_Alpha ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" "$ASSET" --verify-tag --title "ClassNEX $RELEASE_TAG" --notes-file RELEASE_NOTES.md "${flags[@]}" --repo "$GITHUB_REPOSITORY"
+          mkdir "$RUNNER_TEMP/published-check"
+          gh release download "$RELEASE_TAG" --pattern "$(basename "$ASSET")" --dir "$RUNNER_TEMP/published-check" --repo "$GITHUB_REPOSITORY"
+          printf '%s  %s\n' "$VERIFIED_SHA256" "$RUNNER_TEMP/published-check/$(basename "$ASSET")" | sha256sum --check --strict
