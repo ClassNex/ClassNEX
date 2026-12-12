@@ -12,6 +12,8 @@ internal sealed partial class NativeDesktop : IDisposable
     private Applied _applied = Applied.Read();
     private bool _disposed, _refreshQueued, _refreshSettings;
     private readonly Views.MainWindow _overlay;
+    private static readonly Lazy<string[]> Fonts = new(() => Avalonia.Media.FontManager.Current.SystemFonts
+        .Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase).ToArray());
     internal NativeSettingsWindow? Settings => _settings;
 
     private sealed record Applied(string Theme, string? Accent, bool Startup, bool Protocol, bool Voice, bool Edge, string Side)
@@ -19,7 +21,7 @@ internal sealed partial class NativeDesktop : IDisposable
         public static Applied Read()
         {
             var s = AppServices.Settings;
-            return new(s.ThemeMode, s.ThemeAccentColor, s.RunAtStartup, s.RegisterUrlProtocol, s.IsNexVoiceWakeEnabled, s.IsNexEdgeBarEnabled, s.NexEdgeBarSide);
+            return new(s.ThemeMode, s.EffectiveAccent, s.RunAtStartup, s.RegisterUrlProtocol, s.IsNexVoiceWakeEnabled, s.IsNexEdgeBarEnabled, s.NexEdgeBarSide);
         }
     }
 
@@ -29,13 +31,18 @@ internal sealed partial class NativeDesktop : IDisposable
         {
             ReadSettings = () => AppServices.Settings, SaveSettings = AppServices.SaveSettings, ReadOverlay = ReadOverlay,
             Command = RunCommand, Status = ReadStatus, ExecuteAsync = ExecuteAsync,
-            ReadPlugins = () => AppServices.Plugins as Core.Abstractions.IPluginManager
+            ReadPlugins = () => AppServices.Plugins as Core.Abstractions.IPluginManager,
+            InstalledFonts = () => Fonts.Value
         };
         _overlay = overlay;
     }
 
     internal void Connect()
     {
+        _visibilityTimer.Tick += RefreshVisibility;
+        _wallpaperTimer.Tick += UpdateWallpaper;
+        WatchWallpaper();
+        RefreshVisibility();
         if (AppServices.Settings.IsOobeCompleted) StartupRegistry.RepairPortableRegistrations(_applied.Startup, _applied.Protocol);
         AppServices.SettingsChanged += SettingsChanged;
         AppServices.ManagedSettingsApplied += RemoteChanged;

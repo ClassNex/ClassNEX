@@ -10,9 +10,10 @@ namespace ClassNex.WinUI;
 public sealed partial class NativeOverlayWindow
 {
     private readonly Border _maskPage = new() { Padding = new Thickness(12, 4, 12, 4) };
-    private readonly Border _alertPage = new() { Padding = new Thickness(13, 3, 13, 3) };
+    private readonly Border _alertPage = new() { Padding = new Thickness(0, 3, 0, 0) };
     private readonly Grid _maskRow = new() { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Grid _coursePage = new() { ColumnSpacing = 12 };
+    private readonly Grid _coursePage = new() { Margin = new Thickness(16, 0, 16, 0) };
+    private TextBlock _prefix = null!;
     private readonly Grid _pages = new();
     private readonly TranslateTransform _courseY = new(), _messageY = new();
     private readonly ScaleTransform _trackSize = new() { ScaleX = 1, ScaleY = 1 };
@@ -37,12 +38,15 @@ public sealed partial class NativeOverlayWindow
         Grid.SetColumn(_maskText, 1); Grid.SetColumn(_maskRight, 2);
         _maskRow.Children.Add(_maskLeft); _maskRow.Children.Add(_maskText); _maskRow.Children.Add(_maskRight);
         _maskPage.Child = _maskRow;
-        _lead = Label(14); _lead.MaxWidth = 170; _lead.TextWrapping = TextWrapping.Wrap;
+        _lead = Label(14); _lead.TextWrapping = TextWrapping.Wrap;
+        _lead.HorizontalAlignment = HorizontalAlignment.Center; _lead.Margin = new Thickness(12, 0, 12, 0);
+        _prefix = Label(14);
         _subject = Label(18); _subject.TextWrapping = TextWrapping.Wrap;
         _detail = Label(11); _detail.TextWrapping = TextWrapping.Wrap;
-        var detailColumn = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var detailColumn = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(12, 0, 12, 0), Spacing = 4 };
+        detailColumn.Children.Add(_prefix);
         detailColumn.Children.Add(_subject); detailColumn.Children.Add(_detail);
-        _coursePage.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _coursePage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _coursePage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(detailColumn, 1);
         _coursePage.VerticalAlignment = VerticalAlignment.Center;
@@ -69,7 +73,7 @@ public sealed partial class NativeOverlayWindow
         _maskLeft.Foreground = _maskRight.Foreground = _palette.MaskSymbol;
         _maskText.Foreground = _palette.MaskInk;
         _lead.Foreground = _subject.Foreground = _messagePage.Foreground = _palette.Ink;
-        _detail.Foreground = _palette.SecondaryInk;
+        _prefix.Foreground = _detail.Foreground = _palette.SecondaryInk;
         _track.Background = _palette.Track;
         _trackFill.Background = _palette.Accent;
     }
@@ -103,7 +107,8 @@ public sealed partial class NativeOverlayWindow
         if (!_visible || _ignoreContinuation) return;
         StopAlertAnimations();
         SetText(_lead, left); SetText(_subject, subject);
-        SetText(_detail, string.Join("  ·  ", new[] { prefix.TrimEnd('：', ':'), teacher, time }.Where(x => !string.IsNullOrWhiteSpace(x))));
+        SetText(_prefix, prefix); _prefix.Visibility = string.IsNullOrWhiteSpace(prefix) ? Visibility.Collapsed : Visibility.Visible;
+        SetText(_detail, string.Join("  ·  ", new[] { teacher, time }.Where(x => !string.IsNullOrWhiteSpace(x))));
         SetText(_messagePage, message);
         _detail.Visibility = string.IsNullOrWhiteSpace(_detail.Text) ? Visibility.Collapsed : Visibility.Visible;
         _messageVisible = false;

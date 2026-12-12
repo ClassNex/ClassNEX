@@ -163,8 +163,18 @@ public partial class App
             var edit = buttons.Single(button => AutomationProperties.GetName(button) == "编辑主界面…");
             edit.Focus(NavigationMethod.Directional);
             KeyFromFocus(Key.Enter);
-            await Wait(() => _desktop?.Settings is { CurrentPageKey: "widget-layout", AppWindow.IsVisible: true } && !menu.IsVisible, "Edit classroom did not open the actual component layout editor");
-            Check(overlay!.IsVisible == !saved && AppServices.Settings.IsMainWindowVisible == !saved, "The explicit layout command reaches the editor without changing classroom visibility");
+            await Wait(() => overlay?.Editor is { IsVisible: true } && !menu.IsVisible, "Edit classroom did not open the desktop canvas");
+            Check(overlay!.IsVisible && AppServices.Settings.IsMainWindowVisible && overlay.IsEditMode, "The explicit layout command shows the classroom and its editing canvas");
+            overlay.ExitEditMode();
+            AppServices.Settings.TrayPrimaryAction = 2;
+            Send(0x201); Send(0x202); Send(0x400);
+            await Wait(() => !overlay.IsVisible && !menu.IsVisible, "Configured primary action did not hide classroom");
+            Check(!SettingsService.Load().IsMainWindowVisible, "Configured left click toggles the classroom exactly once");
+            Send(0x204); Send(0x7b); Send(0x205);
+            await Wait(() => menu.IsVisible, "Right click ignored after changing primary action");
+            Check(!overlay.IsVisible, "Right click still opens the menu without toggling visibility");
+            await Close();
+            AppServices.Settings.TrayPrimaryAction = 0;
 
             menu.OpenAt(icon, false);
             await Wait(() => menu.IsVisible && root.Opacity >= .999, "Menu did not reach full opacity");

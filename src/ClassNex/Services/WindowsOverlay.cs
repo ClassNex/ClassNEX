@@ -38,6 +38,27 @@ internal static class WindowsOverlay
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool IsZoomed(nint window);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int pid);
+
+    internal static int HideReasons(Models.AppSettings settings, PixelRect? bounds)
+    {
+        if (!settings.HideOnFullscreen && !settings.HideOnMaximized && string.IsNullOrWhiteSpace(settings.HideForApps)) return 0;
+        var window = GetForegroundWindow();
+        if (window == 0 || GetWindowThreadProcessId(window, out var pid) == 0 || pid == Environment.ProcessId) return 0;
+        var reasons = settings.HideOnMaximized && IsZoomed(window) ? 2 : 0;
+        if (settings.HideOnFullscreen && bounds is { } area && ForegroundCovers(area)) reasons |= 4;
+        if (string.IsNullOrWhiteSpace(settings.HideForApps)) return reasons;
+        try
+        {
+            using var app = System.Diagnostics.Process.GetProcessById(pid);
+            var name = app.ProcessName;
+            if (settings.HideForApps.Split([';', '；', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Any(item => item.Equals(name, StringComparison.OrdinalIgnoreCase) || item.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase))) reasons |= 8;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        return reasons;
+    }
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out NativeRect rect);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int GetClassNameW(nint window, StringBuilder name, int length);

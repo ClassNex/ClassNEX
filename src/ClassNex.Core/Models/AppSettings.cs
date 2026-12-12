@@ -31,6 +31,17 @@ public sealed class AppSettings : IJsonOnDeserializing, IJsonOnDeserialized
     /// <summary>叠加在起始日期计算结果上的周数偏移。</summary>
     public int WeekRotationOffset { get; set; }
 
+    /// <summary>多周轮换长度。单双周课表始终独立按两周计算。</summary>
+    public int RotationWeeks { get; set; } = 2;
+
+    /// <summary>从学期起点计算从一开始的轮换周次，负偏移按周期回绕。</summary>
+    public int RotationWeek(DateTime date)
+    {
+        var weeks = Math.Clamp(RotationWeeks, 2, 52);
+        var offset = Math.Max(0, (date.Date - SingleWeekStartTime.Date).Days) / 7 + WeekRotationOffset % weeks;
+        return (offset % weeks + weeks) % weeks + 1;
+    }
+
     /// <summary>桌面课表浮窗的上次可见状态。</summary>
     public bool IsMainWindowVisible { get; set; } = true;
 
@@ -93,13 +104,30 @@ public sealed class AppSettings : IJsonOnDeserializing, IJsonOnDeserialized
     /// <summary>覆盖浮窗背景的可选 ARGB 颜色；空值保留主题背景。</summary>
     public string? OverlayBackgroundColor { get; set; }
 
+    /// <summary>关闭覆盖会保留选色，旧版导入的颜色默认生效。</summary>
+    public bool UseOverlayBackground { get; set; } = true;
+    /// <summary>多行布局的行间隔，单位为 DIP。</summary>
+    public double OverlayRowSpacing { get; set; } = 4;
+    /// <summary>按组件分别绘制背景，不影响通知整条蒙版。</summary>
+    public bool SplitOverlay { get; set; }
+    /// <summary>桌面组件共用的字体与字号。</summary>
+    public ClassroomFont? OverlayFont { get; set; }
+    /// <summary>自动强调色来源；未指定时沿用 ThemeAccentColor。</summary>
+    public string? AccentSource { get; set; }
+    /// <summary>最近从本机图片或壁纸提取的颜色。</summary>
+    public string? ExtractedAccent { get; set; }
+    /// <summary>当前有效强调色。</summary>
+    [JsonIgnore] public string? EffectiveAccent => AccentSource is "image" or "wallpaper" ? ExtractedAccent : AccentSource == "system" ? "system" : ThemeAccentColor;
+
     /// <summary>覆盖浮窗文字的可选 ARGB 颜色；空值跟随主题。</summary>
     public string? OverlayForegroundColor { get; set; }
 
     /// <summary>导入的浮窗圆角（DIP）。未指定时沿用 ClassNEX 的默认圆角。</summary>
     public double? OverlayCornerRadius { get; set; }
 
-    /// <summary>旧扩展兼容入口。托盘始终打开菜单（3），不再保存或同步点击动作。</summary>
+    /// <summary>托盘单击：菜单、设置、显示或隐藏、编辑档案、换课。与已废弃的旧键分开存储。</summary>
+    public int TrayPrimaryAction { get; set; }
+    /// <summary>旧扩展兼容入口。</summary>
     [JsonIgnore]
     public int TrayClickBehavior { get => 3; set { } }
 
@@ -147,6 +175,27 @@ public sealed class AppSettings : IJsonOnDeserializing, IJsonOnDeserialized
 
     /// <summary>启动时是否显示欢迎画面。</summary>
     public bool ShowStartupSplash { get; set; } = true;
+
+    /// <summary>启动屏幕的本机图标路径。</summary>
+    public string? SplashIcon { get; set; }
+    /// <summary>启动时的班级标语。</summary>
+    public string SplashText { get; set; } = "ClassNEX";
+    /// <summary>显示启动时已加载的课表状态。</summary>
+    public bool SplashDetails { get; set; }
+    /// <summary>上课期间收起浮窗。</summary>
+    public bool HideOnLesson { get; set; }
+    /// <summary>其他应用最大化时收起浮窗。</summary>
+    public bool HideOnMaximized { get; set; }
+    /// <summary>其他应用全屏时收起浮窗。</summary>
+    public bool HideOnFullscreen { get; set; }
+    /// <summary>按前台进程名匹配，以分号分隔。</summary>
+    public string? HideForApps { get; set; }
+    /// <summary>动效级别：系统、精简、关闭。</summary>
+    public int MotionLevel { get; set; }
+    /// <summary>切换时直接进入下一阶段，不等待转场。</summary>
+    public bool SkipMotionWait { get; set; }
+    /// <summary>降低倒计时轨道的采样频率，不改变实际提醒时长。</summary>
+    public bool CoarseProgress { get; set; }
 
     /// <summary>是否已在本机解锁开发者设置。</summary>
     public bool IsDebugOptionsEnabled { get; set; }

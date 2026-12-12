@@ -44,6 +44,9 @@ public static partial class ClassIslandImporter
         a.OverlayBackgroundColor = s.Flag("IsCustomBackgroundColorEnabled") ? s.Color("BackgroundColor") ?? "#FF000000" : null;
         a.OverlayForegroundColor = s.Flag("IsCustomForegroundColorEnabled") ? s.Color("CustomForegroundColor") ?? "#FF1E90FF" : null;
         a.OverlayCornerRadius = s.Num("RadiusX", 8, 0, 256);
+        a.OverlayRowSpacing = s.Num("MainWindowLineVerticalMargin", 4, 0, 80);
+        a.SplitOverlay = s.Flag("IsIslandSeperated");
+        a.RotationWeeks = Math.Clamp(s.Int("MultiWeekRotationMaxCycle", 2), 2, 52);
         a.IsMainWindowVisible = s.Flag("IsMainWindowVisible", true);
         a.Topmost = s.Int("WindowLayer", 1) == 1;
         a.IsClickThrough = !s.Flag("IsMouseClickingEnabled");
@@ -66,6 +69,8 @@ public static partial class ClassIslandImporter
         s.ImportedDock = a.ImportedDock; s.MainWindowLeft = s.MainWindowTop = 80;
         s.DefaultOnClassTimePointMinutes = a.DefaultOnClassTimePointMinutes; s.DefaultBreakingTimePointMinutes = a.DefaultBreakingTimePointMinutes;
         s.SingleWeekStartTime = a.SingleWeekStartTime; s.WeekRotationOffset = a.WeekRotationOffset;
+        s.RotationWeeks = a.RotationWeeks;
+        s.OverlayRowSpacing = a.OverlayRowSpacing; s.SplitOverlay = a.SplitOverlay;
         s.Orientation = a.Orientation;
     }
 

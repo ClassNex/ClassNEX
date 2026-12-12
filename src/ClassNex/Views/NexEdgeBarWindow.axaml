@@ -14,7 +14,7 @@
         <Style Selector="Button#WakeButton:pointerover"><Setter Property="Opacity" Value="1"/></Style>
         <Style Selector="Button#WakeButton:pressed"><Setter Property="Opacity" Value="0.86"/></Style>
     </Window.Styles>
-    <Button x:Name="WakeButton" AutomationProperties.Name="唤醒 NEX Intelligence" Click="OnWake"
+    <Button x:Name="WakeButton" AutomationProperties.Name="唤醒 NEX Intelligence与 Copilot" Click="OnWake"
             HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MinWidth="0" MinHeight="0"
             HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Cursor="Hand"
             Padding="0" CornerRadius="7" Background="{DynamicResource ClassNexSurfaceBrush}"

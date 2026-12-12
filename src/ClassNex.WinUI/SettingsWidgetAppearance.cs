@@ -21,6 +21,15 @@ public sealed partial class NativeSettingsWindow
         _body = body;
         try
         {
+            bool RuleEnabled(AppSettings s) => Read(s).HideRuleEnabled && Read(s).HideWhen != WidgetDisplayWhen.Always;
+            Switch("WidgetHideRule", "按规则隐藏", RuleEnabled, (s, v) => Set(s, Read(s) with
+            {
+                HideRuleEnabled = v, HideWhen = Read(s).HideWhen == WidgetDisplayWhen.Always ? WidgetDisplayWhen.Lesson : Read(s).HideWhen
+            }));
+            Choice("WidgetHideWhen", "隐藏条件", ["上课时", "课间时", "活动时", "当天无课时"], s => (int)Read(s).HideWhen - 1,
+                (s, v) => Set(s, Read(s) with { HideWhen = (WidgetDisplayWhen)(v + 1) }));
+            var rule = body.Children.Last();
+            _bindings.Add(s => rule.Visibility = RuleEnabled(s) ? Visibility.Visible : Visibility.Collapsed);
             void Length(string id, string title, Func<WidgetPresentation, double?> get, Func<WidgetPresentation, double?, WidgetPresentation> set,
                 double maximum = 4096, string hint = "自动", string detail = "")
             {
@@ -60,15 +69,28 @@ public sealed partial class NativeSettingsWindow
             }
             body.Children.Add(margins);
             Scale("WidgetOpacity", "组件不透明度", 0, 1, .01, s => Read(s).Opacity, (s, v) => Set(s, Read(s) with { Opacity = v }), v => $"{v:P0}");
+            Switch("WidgetUseBackground", "启用组件背景", s => Read(s).BackgroundEnabled, (s, v) => Set(s, Read(s) with { BackgroundEnabled = v }));
             var color = Target("WidgetBackground", "组件底色", new Button());
             _bindings.Add(s => color.Content = Read(s).Background ?? "跟随课堂底色");
             color.Click += (_, _) => PickWidgetBackground(color, widget(_bridge.ReadSettings()));
             Row("组件底色", "", color);
             Length("WidgetBackgroundOpacity", "底色不透明度 (%)", p => p.BackgroundOpacity * 100, (p, v) => p with { BackgroundOpacity = v / 100 }, 100, "跟随课堂");
             Length("WidgetRadius", "底色圆角", p => p.CornerRadius, (p, v) => p with { CornerRadius = v }, 512);
+            var backgroundRows = body.Children.TakeLast(3).ToArray();
+            _bindings.Add(s =>
+            {
+                var visible = Read(s).BackgroundEnabled ? Visibility.Visible : Visibility.Collapsed;
+                foreach (var row in backgroundRows) row.Visibility = visible;
+            });
             var reset = ActionButton("WidgetAppearanceReset", "恢复默认", () => { CommitInputs(); Edit(s => widget(s).Presentation = null); });
             _bindings.Add(s => reset.IsEnabled = widget(s).Presentation is not null);
             Row("恢复此组件的布局与外观", "保留内容、字号和排列顺序。", reset);
+            if (widget(_bridge.ReadSettings()).Type != "divider")
+            {
+                Switch("WidgetUseInk", "自定义字体颜色", s => widget(s).UseCustomFontColor, (s, v) => widget(s).UseCustomFontColor = v);
+                ColorRow("WidgetInk", "字体颜色", s => widget(s).FontColor, (s, v) => { widget(s).FontColor = v; widget(s).UseCustomFontColor = v != null; });
+                FontRows("WidgetFont", s => Read(s).Font, (s, v) => Set(s, Read(s) with { Font = v }));
+            }
         }
         finally { _body = parent; }
         parent.Children.Add(expander);

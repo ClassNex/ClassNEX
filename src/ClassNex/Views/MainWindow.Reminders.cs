@@ -15,7 +15,7 @@ namespace ClassNex.Views;
 public partial class MainWindow
 {
     private static readonly TimeSpan PageInterval = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan RailInterval = TimeSpan.FromMilliseconds(50);
+    private static TimeSpan RailInterval => TimeSpan.FromMilliseconds(AppServices.Settings.CoarseProgress ? 500 : 50);
     private readonly DispatcherTimer _progressTimer = new(DispatcherPriority.Render);
     private long? _pageStartedAt;
     private long _lastRailSample;
@@ -128,7 +128,7 @@ public partial class MainWindow
         StopOverlayProgress();
         _overlayExiting = _hasCoursePage = false;
         CardContent.Classes.Set("reminder-fade", DesktopMotion.IsEnabled);
-        SetStaticSlides(!DesktopMotion.IsEnabled);
+        SetStaticSlides(!DesktopMotion.IsEnabled || AppServices.Settings.MotionLevel == 1);
         MaskTitleViewport.Offset = NotificationBodyViewport.Offset = default;
         ClearMaskAnimationClasses();
         NotificationSlides.SelectedIndex = 0;
@@ -224,7 +224,7 @@ public partial class MainWindow
     {
         NotificationMaskContent.Classes.Remove("entering");
         NotificationMaskShadow.Classes.Remove("entering");
-        if (DesktopMotion.IsEnabled)
+        if (DesktopMotion.IsEnabled && !AppServices.Settings.SkipMotionWait)
         {
             NotificationMaskBg.IsOpened = false;
             NotificationMaskContent.Classes.Add("revealing");
@@ -263,7 +263,7 @@ public partial class MainWindow
         if (_pageStartedAt is not { } start) return;
         var page = (int)((Stopwatch.GetElapsedTime(start).Ticks / PageInterval.Ticks) % 2);
         if (NotificationSlides.SelectedIndex == page) return;
-        SetStaticSlides(!DesktopMotion.IsEnabled);
+        SetStaticSlides(!DesktopMotion.IsEnabled || AppServices.Settings.MotionLevel == 1);
         NotificationSlides.SelectedIndex = page;
         NotificationBodyViewport.Offset = default;
         if (_oversizeSlidePair) ArrangeNotification();

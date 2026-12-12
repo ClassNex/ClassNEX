@@ -12,4 +12,5 @@ public sealed class DesktopBridge
     public required Func<string, string> Status { get; init; }
     public required Func<string, Task<string>> ExecuteAsync { get; init; }
     public Func<IPluginManager?> ReadPlugins { get; init; } = () => null;
+    public Func<string[]> InstalledFonts { get; init; } = () => [];
 }

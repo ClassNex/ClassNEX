@@ -51,8 +51,10 @@ internal sealed partial class NativeDesktop
                 await Check("widget-list-and-selected-inspector", () => List() is { Items.Count: 2, SelectedIndex: 0, CanDragItems: true, CanReorderItems: true, AllowDrop: true } &&
                     Shown(List()!) && Find<Grid>(Page, "WidgetStrip_0") == null && Find<SelectorBar>(Page, "WidgetLibrary") is { Items.Count: 3 } && Find<ToggleSwitch>(Page, "WidgetSeconds") is { } seconds && Shown(seconds), 4000);
                 await Act("open-component-library", () => { var tabs = Need<SelectorBar>(Page, "WidgetLibrary"); tabs.SelectedItem = tabs.Items[0]; });
-                await Check("widget-library-has-add-and-drag", () => Find<Button>(Page, "WidgetAdd_text") is { IsEnabled: true, CanDrag: true } && Find<TextBox>(Page, "WidgetText") == null, 4000);
-                await Act("add-text-component", () => Click("WidgetAdd_text"));
+                await Check("widget-library-has-drag", () => Find<Button>(Page, "WidgetAdd_text") is { IsEnabled: true, CanDrag: true } && Find<TextBox>(Page, "WidgetText") == null, 4000);
+                await Act("click-does-not-insert", () => Click("WidgetAdd_text"));
+                await Check("click-keeps-layout", () => AppServices.Settings.Widgets.Count == 2, 4000);
+                await Act("inspect-new-blank-text", () => { AppServices.Widgets.Add("text"); Settings.SelectWidget(2); });
                 await Check("new-widget-selected-in-place", () => List() is { Items.Count: 3, SelectedIndex: 2 } && Frame.BackStackDepth == depth &&
                     Find<TextBox>(Page, "WidgetText") is { } field && Shown(field) && SettingsService.Load().Widgets.Select(w => w.Type).SequenceEqual(new[] { "clock", "text", "text" }), 4000);
                 await Act("edit-new-text-only", () =>

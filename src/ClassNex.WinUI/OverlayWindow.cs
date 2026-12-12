@@ -83,7 +83,7 @@ public sealed partial class NativeOverlayWindow
         AddCommand("应用设置", "settings");
         AddCommand("编辑主界面组件…", "widgets");
         AddCommand("编辑档案", "profile");
-        AddCommand("NEX Intelligence", "nex");
+        AddCommand("NEX Intelligence与 Copilot", "nex");
         _menu.Items.Add(new MenuFlyoutSeparator());
         var recenter = new MenuFlyoutItem { Text = "恢复顶部居中", Icon = new SymbolIcon(Symbol.BackToWindow) };
         recenter.Click += (_, _) => ResetPlacement();
@@ -204,10 +204,12 @@ public sealed partial class NativeOverlayWindow
         var changeTheme = _paintDirty || highContrast != _palette.HighContrast || dark != _palette.Dark;
         if (changeTheme) { _paintDirty = false; _palette = new OverlayPalette(dark, highContrast, _accessibility); }
         var opacity = highContrast ? 1 : Clamp(settings.BackgroundOpacity, 0, 1, 0.5);
-        if (changeTheme || _backgroundOpacity != opacity)
+        var surfaceColor = (settings.UseOverlayBackground ? _palette.Custom(settings.OverlayBackgroundColor) : null)?.Color ?? _palette.Island.Color;
+        _island.CornerRadius = new CornerRadius(Clamp(settings.OverlayCornerRadius ?? 14, 0, 256, 14));
+        if (changeTheme || _backgroundOpacity != opacity || _widgetSurface?.Color != surfaceColor)
         {
             _backgroundOpacity = opacity;
-            _widgetSurface = new SolidColorBrush(_palette.Island.Color) { Opacity = opacity };
+            _widgetSurface = new SolidColorBrush(surfaceColor) { Opacity = opacity };
             PaintSurface();
             _nexLabel.Foreground = _palette.Ink;
             ApplyAlertPalette();

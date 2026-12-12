@@ -28,7 +28,9 @@ public sealed class TextWidget : WidgetBase
 
     public override void Refresh(WidgetContext ctx)
     {
-        var template = Config.Text ?? "{date}";
+        var template = Config.Text ?? string.Empty;
+        if (!Config.ImportedLiteralText && template.Contains("{rotation}", StringComparison.Ordinal))
+            template = template.Replace("{rotation}", ctx.Settings.RotationWeek(ctx.Now).ToString());
 
         var countdown = !Config.ImportedLiteralText && template.Contains("{countdown}", StringComparison.Ordinal) ? ctx.Remaining : "";
         var textState = (template, ctx.Now.Ticks / TimeSpan.TicksPerMinute, ctx.Today.DateText, ctx.Today.Parity, ctx.Today.Current?.DisplayName, ctx.Today.Next?.DisplayName, countdown);

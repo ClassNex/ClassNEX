@@ -28,7 +28,7 @@
                 <MenuItem Header="组件设置…" Click="OnMenuEditWidgets"/>
                 <MenuItem Header="编辑档案…" Click="OnMenuEditProfile"/>
                 <MenuItem Header="应用设置…" Click="OnMenuOpenSettings"/>
-                <MenuItem Header="NEX Intelligence…" Click="OnMenuOpenNex"/>
+                <MenuItem Header="NEX Intelligence与 Copilot…" Click="OnMenuOpenNex"/>
                 <MenuItem Header="恢复顶部居中" Click="OnMenuResetPlacement"/>
                 <Separator/>
                 <MenuItem Header="退出 ClassNEX" Click="OnMenuExit"/>
@@ -82,8 +82,9 @@
                                                 IsVisible="False"
                                                 HorizontalAlignment="Center"
                                                 VerticalAlignment="Center">
-                                        <Border x:Name="SkeletonBlock1" Width="80" Height="24" CornerRadius="6"/>
-                                        <Border x:Name="SkeletonBlock2" Width="620" Height="24" CornerRadius="6"/>
+                                        <Image x:Name="SplashImage" Width="24" Height="24" Source="/Assets/app-mark.png"/>
+                                        <TextBlock x:Name="SplashTitle" VerticalAlignment="Center" MaxWidth="360" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="SplashState" VerticalAlignment="Center" Opacity="0.72" MaxWidth="240" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -215,7 +216,7 @@
                                         </Grid.Resources>
                                         <ListBox x:Name="NotificationSlides" Theme="{StaticResource {x:Type ListBox}}" Classes="sliding" IsHitTestVisible="False" Focusable="False">
                                             <ListBoxItem FontSize="{DynamicResource MainWindowBodyFontSize}" Foreground="{DynamicResource TextFillColorPrimaryBrush}">
-                                                <Grid x:Name="NotificationOverlayCoursePage" ColumnDefinitions="Auto,Auto" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Grid x:Name="NotificationOverlayCoursePage" ColumnDefinitions="*,*" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                     <TextBlock x:Name="NotificationOverlayLeft" Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12 0">
                                                         <Run Text="距上课还剩" Classes="l-instructive"/>
                                                         <Run x:Name="NotificationSeconds" FontWeight="Bold"/>

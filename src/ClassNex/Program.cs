@@ -34,6 +34,32 @@ internal static class Program
         if (OperatingSystem.IsWindows())
             _ = SetCurrentProcessExplicitAppUserModelID(AppUserModelId);
 
+        DesktopInstance instance;
+        try { instance = new DesktopInstance(args.Contains("--waitMutex", StringComparer.Ordinal)); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
+        {
+            MessageBoxW(0, $"无法确认 ClassNEX 的运行状态。请检查登录用户和启动权限。\n\n{ex.Message}", "ClassNEX", 0x10);
+            Environment.ExitCode = 1;
+            return;
+        }
+        using var lifetime = instance;
+        if (!instance.Owner)
+        {
+            var uri = args.FirstOrDefault(a => a.StartsWith("classnex://", StringComparison.OrdinalIgnoreCase));
+            if (uri != null)
+            {
+                var command = uri[11..].Trim('/').ToLowerInvariant() switch
+                {
+                    "show" => DesktopInstance.Command.Show, "hide" => DesktopInstance.Command.Hide,
+                    "profile" => DesktopInstance.Command.Profile, _ => DesktopInstance.Command.Settings
+                };
+                try { DesktopInstance.SendAsync(command).GetAwaiter().GetResult(); return; }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceError(ex.Message); }
+            }
+            WinUI.DesktopApplication.Run(() => BuildAvaloniaApp().SetupWithClassicDesktopLifetime(args));
+            return;
+        }
+
         AppSettings settings;
         IDisposable? firstRunLease;
         try

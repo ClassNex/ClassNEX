@@ -32,6 +32,11 @@ public static class WidgetRegistry
     /// <summary>此类型是否可以承载子组件。</summary>
     public static bool IsContainer(string type) => type is "carousel" or "scroll" or "group" or "stack";
 
+    /// <summary>按名称、说明或类型筛选组件。分类 0 为全部，1 为内容，2 为容器。</summary>
+    public static IEnumerable<WidgetTypeInfo> Filter(string? query, int category = 0) => CatalogTypes.Where(item =>
+        (category == 0 || IsContainer(item.Type) == (category == 2)) &&
+        (string.IsNullOrWhiteSpace(query) || $"{item.DisplayName} {item.Type} {item.Description}".Contains(query.Trim(), StringComparison.OrdinalIgnoreCase)));
+
     /// <summary>通过持久化类型键查找定义；未知键返回 null。</summary>
     public static WidgetTypeInfo? Find(string type) =>
         Types.FirstOrDefault(t => t.Type == type);

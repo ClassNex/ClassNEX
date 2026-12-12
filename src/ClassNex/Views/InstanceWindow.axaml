@@ -1,0 +1,43 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ClassNex.Views.InstanceWindow" Title="ClassNEX 已在运行" Icon="/Assets/icon.ico"
+        Width="640" Height="300" CanResize="False" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource ClassNexCanvasBrush}">
+    <Window.Styles>
+        <Style Selector="Button.command">
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="14,12"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style Selector="TextBlock.note">
+            <Setter Property="Opacity" Value="0.75"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </Window.Styles>
+    <StackPanel x:Name="PromptBody" VerticalAlignment="Top" Spacing="0">
+    <StackPanel Margin="18,10,18,16" Spacing="10">
+        <TextBlock TextWrapping="Wrap" Text="ClassNEX 已经启动，请通过任务栏托盘图标进行设置等操作。"/>
+        <TextBlock TextWrapping="Wrap" Margin="0,4,0,4" Text="如果您无法看到主界面，可能是因为您在托盘图标菜单中选择了【隐藏主界面】，或者有隐藏主界面的规则或行动正在生效。"/>
+        <Button x:Name="RestartButton" Classes="command" Click="Restart">
+            <Grid ColumnDefinitions="34,*">
+                <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE72C;" FontSize="19" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" Spacing="3"><TextBlock Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" Text="重启当前实例"/><TextBlock Classes="note" Text="结束正在运行的 ClassNEX 实例，然后再次启动本实例。"/></StackPanel>
+            </Grid>
+        </Button>
+        <Button x:Name="ShowButton" Classes="command" Click="Restore">
+            <Grid ColumnDefinitions="34,*">
+                <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE7F4;" FontSize="19" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" Spacing="3"><TextBlock Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" Text="显示主界面"/><TextBlock Classes="note" Text="将已经运行的 ClassNEX 主界面显示出来，并将其激活到前台。"/></StackPanel>
+            </Grid>
+        </Button>
+        <TextBlock x:Name="Status" TextWrapping="Wrap" IsVisible="False"/>
+    </StackPanel>
+    <Border Background="{DynamicResource LayerFillColorDefaultBrush}" Padding="18,14,18,18">
+    <Grid ColumnDefinitions="*,*">
+        <Button x:Name="CancelButton" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" IsCancel="True" Click="Cancel" Content="取消"/>
+    </Grid>
+    </Border>
+    </StackPanel>
+</Window>

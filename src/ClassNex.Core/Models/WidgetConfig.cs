@@ -26,6 +26,25 @@ public sealed class WidgetConfig
     /// <summary>复制一份独立的组件及其子树，拒绝循环和过大的布局。</summary>
     public WidgetConfig Copy() => CopyLayout([this])[0];
 
+    /// <summary>按实例查找从根到当前组件的路径；布局已替换时返回空路径。</summary>
+    public static WidgetConfig[] PathTo(IEnumerable<WidgetConfig> roots, WidgetConfig item)
+    {
+        var trail = new List<WidgetConfig>();
+        var visited = new HashSet<WidgetConfig>();
+        bool Find(IEnumerable<WidgetConfig> list)
+        {
+            foreach (var node in list)
+            {
+                if (!AcceptNode(node, trail.Count + 1, visited)) continue;
+                trail.Add(node);
+                if (node == item || node.Children is { Count: > 0 } children && Find(children)) return true;
+                trail.RemoveAt(trail.Count - 1);
+            }
+            return false;
+        }
+        return Find(roots) ? trail.ToArray() : [];
+    }
+
     /// <summary>复制整套布局；每个实例只能在树中出现一次。</summary>
     public static List<WidgetConfig> CopyLayout(IEnumerable<WidgetConfig> widgets)
     {
@@ -121,7 +140,7 @@ public sealed class WidgetConfig
     public WidgetPresentation? Presentation { get; set; }
 
     /// <summary>文本组件的内容模板，可包含课程或日期占位符。</summary>
-    public string? Text { get; set; }
+    public string? Text { get; set; } = string.Empty;
 
     /// <summary>是否覆盖组件的默认文字颜色。</summary>
     public bool UseCustomFontColor { get; set; }

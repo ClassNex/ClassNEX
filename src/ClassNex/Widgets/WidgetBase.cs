@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using ClassNex.Models;
 using ClassNex.Services;
@@ -26,8 +27,8 @@ public sealed class WidgetContext
     internal string Remaining => CountdownText.Length != 0 ? CountdownText : _countdown ??= AppServices.Time.GetCountdownText(Today.Slots, Now.TimeOfDay);
 
     private WidgetClassroomPeriod? _period;
-    internal bool Allows(WidgetDisplayWhen when) => when == WidgetDisplayWhen.Always ||
-        (_period ??= WidgetClassroomPeriod.At(Today, Now.TimeOfDay, Settings.TimeLayout.GetClassroomPeriods())).Allows(when);
+    internal bool Allows(WidgetConfig widget) => widget.DisplayWhen == WidgetDisplayWhen.Always && widget.Presentation?.HideWhen is null or WidgetDisplayWhen.Always ||
+        (_period ??= WidgetClassroomPeriod.At(Today, Now.TimeOfDay, Settings.TimeLayout.GetClassroomPeriods())).Allows(widget);
 }
 
 public abstract class WidgetBase
@@ -47,7 +48,30 @@ public abstract class WidgetBase
 
     protected const double WidgetGap = 4;
 
-    public WidgetConfig Config { get; init; } = new();
+    private (ClassroomFont? Local, ClassroomFont? Global, string? Ink, string? GlobalInk) _fonts;
+    private (ClassroomFont?, ClassroomFont?, string?, string?) Fonts => (Config.Presentation?.Font, AppServices.Settings.OverlayFont,
+        Config.UseCustomFontColor ? Config.FontColor : null, AppServices.Settings.OverlayForegroundColor);
+    internal bool TypographyChanged => _fonts != Fonts;
+    public WidgetConfig Config
+    {
+        get;
+        init
+        {
+            field = value;
+            _fonts = Fonts;
+            if (_fonts.Local == null && _fonts.Global == null) return;
+            foreach (var label in View.GetSelfAndLogicalDescendants().OfType<TextBlock>()) ApplyFont(label);
+        }
+    } = new();
+
+    private void ApplyFont(TextBlock label)
+    {
+        if (label.FontFamily.Name.Contains("FluentSystemIcons", StringComparison.Ordinal)) return;
+        if ((_fonts.Local?.Family ?? _fonts.Global?.Family) is { Length: > 0 } name &&
+            FontManager.Current.SystemFonts.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) is { } family)
+            label.FontFamily = family;
+        if ((_fonts.Local?.Weight ?? _fonts.Global?.Weight) is >= 100 and <= 900 and var weight) label.FontWeight = (FontWeight)weight;
+    }
 
     public abstract string Type { get; }
 
@@ -59,6 +83,10 @@ public abstract class WidgetBase
     private HorizontalAlignment _originalAlignment;
     private double _surfaceOpacity;
     private string? _surfaceTheme;
+    private bool _split;
+    private string? _surfaceColor;
+    private double? _radius;
+    private static readonly WidgetPresentation SplitDefault = new();
     internal Control DisplayView => _wrapper ?? View;
     private bool _hasContent = true;
     internal bool AllowedInClassroom { get; private set; } = true;
@@ -85,13 +113,16 @@ public abstract class WidgetBase
         if (!ReferenceEquals(host.Child, DisplayView)) host.Child = DisplayView;
     }
 
-    internal void ApplyPresentation()
+    internal void ApplyPresentation(bool root = false)
     {
         static double Limit(double input, double min, double max, double fallback = 0) => double.IsFinite(input) ? Math.Clamp(input, min, max) : fallback;
-        var style = Config.Presentation;
         var settings = AppServices.Settings;
+        var split = root && settings.SplitOverlay;
+        var style = Config.Presentation ?? (split ? SplitDefault : null);
         var theme = Avalonia.Application.Current?.ActualThemeVariant.Key?.ToString();
-        if (Equals(_appliedStyle, style) && (style is null || (_surfaceOpacity == settings.BackgroundOpacity && _surfaceTheme == theme))) return;
+        var surface = settings.UseOverlayBackground ? settings.OverlayBackgroundColor : null;
+        if (Equals(_appliedStyle, style) && split == _split && (style is null || (_surfaceOpacity == settings.BackgroundOpacity && _surfaceTheme == theme && _surfaceColor == surface && _radius == settings.OverlayCornerRadius))) return;
+        _split = split; _surfaceColor = surface; _radius = settings.OverlayCornerRadius;
         _appliedStyle = style;
         _surfaceOpacity = settings.BackgroundOpacity;
         _surfaceTheme = theme;
@@ -125,17 +156,30 @@ public abstract class WidgetBase
         View.HorizontalAlignment = style.Alignment switch { "left" => HorizontalAlignment.Left, "center" => HorizontalAlignment.Center,
             "right" => HorizontalAlignment.Right, "stretch" => HorizontalAlignment.Stretch, _ => _originalAlignment };
         wrapper.Margin = style.Margin is [var l, var t, var r, var b] ? new Thickness(Limit(l, -160, 512), Limit(t, -160, 512), Limit(r, -160, 512), Limit(b, -160, 512)) : default;
-        if (style.Background is { } text && Color.TryParse(text, out var color))
+        wrapper.Padding = split ? new Thickness(8, 2) : default;
+        if (style.BackgroundEnabled && style.Background is { } text && Color.TryParse(text, out var color))
             wrapper.Background = new SolidColorBrush(color, Limit(style.BackgroundOpacity ?? _surfaceOpacity, 0, 1));
-        else if (style.BackgroundOpacity is { } opacity) wrapper.Background = CiPalette.WithOpacity(CiPalette.IslandSurfaceBrush(), Limit(opacity, 0, 1));
+        else if (style.BackgroundEnabled && (style.BackgroundOpacity.HasValue || split)) wrapper.Background = CiPalette.WithOpacity(CiPalette.IslandSurfaceBrush(), Limit(style.BackgroundOpacity ?? _surfaceOpacity, 0, 1));
         else wrapper.Background = null;
-        wrapper.CornerRadius = style.CornerRadius is { } radius ? new CornerRadius(Limit(radius, 0, 512)) : default;
+        wrapper.CornerRadius = new CornerRadius(Limit(style.CornerRadius ?? (split ? _radius ?? CiPalette.IslandCornerRadius : 0), 0, 512));
     }
 
     public abstract void Refresh(WidgetContext ctx);
 
-    protected double Size(double baseSize) =>
-        baseSize * Math.Clamp(Config.FontScale, 0.5, 2.5);
+    protected double Size(double baseSize)
+    {
+        var local = Config.Presentation?.Font;
+        var global = AppServices.Settings.OverlayFont;
+        var size = baseSize switch
+        {
+            <= 14 => local?.Secondary ?? global?.Secondary,
+            <= 16 => local?.Body ?? global?.Body,
+            <= 18 => local?.Emphasis ?? global?.Emphasis,
+            20 => local?.Large ?? global?.Large,
+            _ => null
+        };
+        return (size.HasValue ? Math.Clamp(size.Value, 8, 72) : baseSize) * Math.Clamp(Config.FontScale, .5, 2.5);
+    }
 
     protected IBrush White(double opacity = 1.0)
     {
@@ -161,7 +205,8 @@ public abstract class WidgetBase
         double fontSize,
         IBrush? foreground = null,
         FontWeight weight = FontWeight.Medium)
-    {        var block = new TextBlock
+    {
+        var block = new TextBlock
         {
             Text = text,
             FontSize = fontSize,
@@ -174,6 +219,7 @@ public abstract class WidgetBase
         RenderOptions.SetTextRenderingMode(block, TextRenderingMode.Antialias);
 
         TextElement.SetFontFeatures(block, TabularFigures);
+        if (_fonts.Local != null || _fonts.Global != null) ApplyFont(block);
         return block;
     }
 
@@ -188,7 +234,7 @@ public abstract class WidgetBase
     {
         return new Border
         {
-            Height = height,
+            MinHeight = height,
             Padding = new Thickness(padding, 0),
             CornerRadius = new CornerRadius(radius),
             Background = background ?? CiPalette.ChipSurfaceBrush(),

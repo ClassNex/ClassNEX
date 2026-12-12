@@ -14,19 +14,30 @@ public sealed partial class NativeSettingsWindow
     private void StartupPage()
     {
         Switch("RunAtStartup", "开机自启", s => s.RunAtStartup, (s, v) => s.RunAtStartup = v, "登录 Windows 后启动 ClassNEX。");
-        Switch("StartupSplash", "显示启动画面", s => s.ShowStartupSplash, (s, v) => s.ShowStartupSplash = v, "桌面课表打开时显示加载画面。");
         Switch("UrlProtocol", "注册 URL 协议", s => s.RegisterUrlProtocol, (s, v) => s.RegisterUrlProtocol = v, "允许通过 classnex:// 链接打开本机应用。");
         Section("托盘菜单");
-        const string trayHelp = "单击或长按通知区域里的 ClassNEX 图标即可打开菜单。要收起或恢复桌面课表，请选择「显示 / 隐藏主界面」。";
+        Choice("TrayPrimaryAction", "单击托盘图标", ["打开菜单", "应用设置", "显示 / 隐藏主界面", "编辑档案", "换课"], s => s.TrayPrimaryAction, (s, v) => s.TrayPrimaryAction = v);
+        const string trayHelp = "右键、触摸长按或键盘操作始终打开菜单。";
         var gesture = Target("TrayMenu", trayHelp, SettingCaption(trayHelp));
         gesture.IsTabStop = true;
         _body.Children.Add(gesture);
+        Section("启动画面");
+        Switch("StartupSplash", "显示启动画面", s => s.ShowStartupSplash, (s, v) => s.ShowStartupSplash = v);
+        Field("SplashText", "启动文字", s => s.SplashText, (s, v) => s.SplashText = v);
+        ActionRow("SplashIcon", "启动图标", "选择图片…", () => RunUserAction(async () => { if (await SelectImage() is { } file) Edit(s => s.SplashIcon = file.Path); }));
+        Switch("SplashDetails", "显示详细状态", s => s.SplashDetails, (s, v) => s.SplashDetails = v);
+        CommandRow("SplashPreview", "启动画面", "预览", "preview-splash");
+        ActionRow("SplashReset", "恢复默认启动画面", "重置", () => Edit(s => { s.SplashIcon = null; s.SplashText = "ClassNEX"; s.SplashDetails = false; s.ShowStartupSplash = true; }));
     }
 
     private void RuntimePage()
     {
         Switch("TeachingSafeMode", "教学安全模式", s => s.TeachingSafeMode, (s, v) => s.TeachingSafeMode = v, "发生异常时使用下方的处理方式。");
-        Choice("CrashHandling", "异常处理", ["显示崩溃报告", "忽略并继续", "重新启动应用"], s => s.CrashHandlingMode, (s, v) => s.CrashHandlingMode = v);
+        Choice("CrashHandling", "异常处理", ["显示崩溃报告", "忽略可恢复异常", "静默重启", "退出应用", "显示通知"], s => s.CrashHandlingMode, (s, v) => s.CrashHandlingMode = v);
+        Section("动画与性能");
+        Choice("MotionLevel", "动画级别", ["跟随系统", "精简", "关闭"], s => s.MotionLevel, (s, v) => s.MotionLevel = v);
+        Switch("SkipMotionWait", "禁用动画等待", s => s.SkipMotionWait, (s, v) => s.SkipMotionWait = v);
+        Switch("CoarseProgress", "降低进度条精度", s => s.CoarseProgress, (s, v) => s.CoarseProgress = v, "减少提醒滑轨重绘，不改变上下课时间。");
     }
 
     private void CentralPage()
@@ -86,11 +97,24 @@ public sealed partial class NativeSettingsWindow
     private void AppearancePage()
     {
         ThemeChoice("Theme", "主题");
+        Choice("AccentSource", "主题色来源", ["默认或自定义", "Windows 强调色", "图片取色", "壁纸取色"],
+            s => s.AccentSource switch { "system" => 1, "image" => 2, "wallpaper" => 3, _ => 0 },
+            (s, v) => { if (v >= 2) RunUserAction(() => ExtractAccent(v == 3)); else s.AccentSource = v == 1 ? "system" : null; });
+        ColorRow("CustomAccent", "自定义强调色", s => s.EffectiveAccent, (s, v) => { s.AccentSource = null; s.ThemeAccentColor = v; });
+        ActionRow("WallpaperAccent", "从当前壁纸提取主题色", "取色", () => RunUserAction(() => ExtractAccent(true)));
+        ActionRow("ImageAccent", "从图片自动取色", "选择图片…", () => RunUserAction(() => ExtractAccent(false)));
         Section("桌面课表");
         Scale("Opacity", "主界面背景不透明度", 0, 1, .01, s => s.BackgroundOpacity, (s, v) => s.BackgroundOpacity = v, v => $"{v:P0}");
         Scale("FontScale", "全局字号缩放", .8, 2.4, .05, s => s.FontScale, (s, v) => s.FontScale = v, v => $"{v:0.00}×");
         Scale("MainScale", "主界面缩放", .5, 4, .05, s => s.MainWindowScale, (s, v) => s.MainWindowScale = v, v => $"{v:0.00}×");
         ActionRow("StandardScale", "标准缩放", "恢复标准", () => { FlushSlider(); Edit(s => { s.FontScale = 1; s.MainWindowScale = 1.9; }); });
+        Switch("OverlayUseBackground", "启用自定义背景色", s => s.UseOverlayBackground, (s, v) => s.UseOverlayBackground = v);
+        ColorRow("OverlayBackground", "背景色", s => s.OverlayBackgroundColor, (s, v) => { s.OverlayBackgroundColor = v; s.UseOverlayBackground = true; });
+        Scale("OverlayRadius", "圆角半径", 0, 64, 1, s => s.OverlayCornerRadius ?? 8, (s, v) => s.OverlayCornerRadius = v, v => $"{v:0} px");
+        Scale("OverlayRowSpacing", "行间隔", 0, 80, 1, s => s.OverlayRowSpacing, (s, v) => s.OverlayRowSpacing = v, v => $"{v:0} px");
+        Switch("SplitOverlay", "分体主界面", s => s.SplitOverlay, (s, v) => s.SplitOverlay = v);
+        ColorRow("OverlayInk", "字体颜色", s => s.OverlayForegroundColor, (s, v) => s.OverlayForegroundColor = v);
+        FontRows("OverlayFont", s => s.OverlayFont, (s, v) => s.OverlayFont = v);
     }
 
     private void WindowPage()
@@ -100,11 +124,16 @@ public sealed partial class NativeSettingsWindow
         Switch("Topmost", "窗口置顶", s => s.Topmost, (s, v) => s.Topmost = v);
         Switch("ClickThrough", "鼠标穿透", s => s.IsClickThrough, (s, v) => s.IsClickThrough = v, "如需点击常态课表，请关闭此项，并将移入时不透明度设为 100%。");
         Scale("HoverOpacity", "鼠标移入时不透明度", .0, 1, .05, s => s.HoverOpacity, (s, v) => s.HoverOpacity = v, v => $"{v:P0}");
+        Section("自动隐藏");
+        Switch("HideOnLesson", "上课时隐藏", s => s.HideOnLesson, (s, v) => s.HideOnLesson = v);
+        Switch("HideOnMaximized", "前台窗口最大化时隐藏", s => s.HideOnMaximized, (s, v) => s.HideOnMaximized = v);
+        Switch("HideOnFullscreen", "前台窗口全屏时隐藏", s => s.HideOnFullscreen, (s, v) => s.HideOnFullscreen = v);
+        Field("HideForApps", "指定前台应用时隐藏", s => s.HideForApps, (s, v) => s.HideForApps = v, false, "按进程名匹配，多个名称用分号分隔，例如 POWERPNT.exe；wps.exe。");
     }
 
     private void AssistantPage()
     {
-        Switch("NexEnabled", "启用 NEX Intelligence", s => s.IsNexIntelligenceEnabled, (s, v) => s.IsNexIntelligenceEnabled = v);
+        Switch("NexEnabled", "启用 NEX Intelligence与 Copilot", s => s.IsNexIntelligenceEnabled, (s, v) => s.IsNexIntelligenceEnabled = v);
         CommandRow("NexChat", "课堂助手", "打开对话", Chat);
         CommandRow("NexGlow", "跑马灯效果", "预览", Glow);
         string[] permissions = ["readonly", "workspace", "full"];
@@ -275,7 +304,7 @@ public sealed partial class NativeSettingsWindow
         CommandRow("NotifyPrepare", "课前准备提醒", "触发课前提醒", Prepare);
         CommandRow("NotifyOn", "上课提醒", "触发上课提醒", ClassOn);
         CommandRow("NotifyOff", "下课提醒", "触发下课提醒", ClassOff);
-        Section("NEX Intelligence 接口");
+        Section("NEX Intelligence与 Copilot 接口");
         Field("NexUrl", "服务地址", s => s.NexApiBaseUrl, (s, v) => s.NexApiBaseUrl = v.Trim(), detail: "留空使用内置服务。");
         var key = Target("NexKey", "接口密钥", new PasswordBox { PasswordRevealMode = PasswordRevealMode.Hidden });
         _bindings.Add(s => key.PlaceholderText = string.IsNullOrEmpty(s.NexApiKey) ? "输入接口密钥" : "已保存自定义密钥；输入以替换");

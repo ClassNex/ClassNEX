@@ -3,6 +3,7 @@ using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Media;
 using Avalonia.Styling;
+using ClassNex.Services;
 using ClassNex.Styles;
 
 namespace ClassNex.Views;
@@ -54,11 +55,19 @@ public partial class MainWindow
             CardContent.Classes.Remove("reminder-fade");
             CardContent.Opacity = 0;
             bool StillCurrent() => !fade.IsCancellationRequested && presentation == _presentation && _overlayExiting;
-            await Fade(NotificationOverlay.Opacity, 0, 125, new SineEaseIn()).RunAsync(NotificationOverlay, fade.Token);
+            if (AppServices.Settings.SkipMotionWait)
+            {
+                await Task.WhenAll(Fade(NotificationOverlay.Opacity, 0, 125, new SineEaseIn()).RunAsync(NotificationOverlay, fade.Token),
+                    Fade(0, 1, 150, new SineEaseOut()).RunAsync(CardContent, fade.Token));
+            }
+            else
+            {
+                await Fade(NotificationOverlay.Opacity, 0, 125, new SineEaseIn()).RunAsync(NotificationOverlay, fade.Token);
+                if (!StillCurrent()) return;
+                await Fade(0, 1, 150, new SineEaseOut()).RunAsync(CardContent, fade.Token);
+            }
             if (!StillCurrent()) return;
             NotificationOverlay.Opacity = 0;
-            await Fade(0, 1, 150, new SineEaseOut()).RunAsync(CardContent, fade.Token);
-            if (!StillCurrent()) return;
             CardContent.Opacity = 1;
             ReturnToClassroom();
         }

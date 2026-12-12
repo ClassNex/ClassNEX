@@ -40,7 +40,7 @@ public sealed partial class NativeSettingsWindow
 #if DEBUG
         _reviewAnimations ??
 #endif
-        _motion.AnimationsEnabled;
+        (_bridge.ReadSettings().MotionLevel == 0 && _motion.AnimationsEnabled);
 
     private void ConfigureSurfaceResources()
     {

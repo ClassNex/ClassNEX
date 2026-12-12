@@ -64,11 +64,12 @@ public partial class MainWindow
         base.OnKeyDown(e);
     }
 
-    internal static MenuFlyout BuildMoreFlyout(WidgetConfig config)
+    internal static MenuFlyout BuildMoreFlyout(WidgetConfig config, Action<WidgetConfig>? select = null)
     {
         var flyout = new MenuFlyout();
 
-        var sorted = WidgetConfig.InDisplayOrder(AppServices.Settings.Widgets).ToList();
+        var path = WidgetConfig.PathTo(AppServices.Settings.Widgets, config);
+        var sorted = path.Length > 1 ? path[^2].Children! : WidgetConfig.InDisplayOrder(AppServices.Settings.Widgets).ToList();
         var index = sorted.IndexOf(config);
         var up = new MenuItem { Header = "向前移动", IsEnabled = index > 0 };
         up.Click += (_, _) => AppServices.Widgets.Move(config, -1);
@@ -83,12 +84,28 @@ public partial class MainWindow
             return item;
         }
         var copy = new MenuItem { Header = "创建副本" };
-        copy.Click += (_, _) => AppServices.Widgets.Duplicate(config);
+        copy.Click += (_, _) => { if (AppServices.Widgets.Duplicate(config) is { } duplicate) select?.Invoke(duplicate); };
         var remove = new MenuItem { Header = "删除" };
         remove.Click += (_, _) => AppServices.Widgets.Remove(config);
 
         flyout.Items.Add(up);
         flyout.Items.Add(down);
+        if (path.Length > 1)
+        {
+            var extract = new MenuItem { Header = "移回主组件栏" };
+            extract.Click += (_, _) =>
+            {
+                var roots = WidgetConfig.InDisplayOrder(AppServices.Settings.Widgets).ToList();
+                var slot = roots.IndexOf(path[0]);
+                if (slot < 0 || !WidgetDrop.Place(roots, config, null, slot + 1, path[0].Row)) return;
+                AppServices.Settings.Widgets = roots;
+                AppServices.Widgets.Save();
+            };
+            flyout.Items.Add(extract);
+            flyout.Items.Add(copy);
+            flyout.Items.Add(remove);
+            return flyout;
+        }
         flyout.Items.Add(RowAction("移到上一行", currentRow > 0 ? rows[currentRow - 1] : null, currentRow > 0));
         flyout.Items.Add(RowAction("移到下一行", currentRow >= 0 && currentRow + 1 < rows.Length ? rows[currentRow + 1] : null, currentRow >= 0 && currentRow + 1 < rows.Length));
         flyout.Items.Add(RowAction("移到新的一行", null, currentRow < rows.Length - 1 || sorted.Count(w => w.Row == config.Row) > 1));
@@ -104,7 +121,7 @@ public partial class MainWindow
         var panel = new StackPanel { Spacing = 8, Margin = new Thickness(8, 4, 8, 12) };
         void Change(Action update)
         {
-            if (!AppServices.Settings.Widgets.Contains(config)) { close(); return; }
+            if (WidgetConfig.PathTo(AppServices.Settings.Widgets, config).Length == 0) { close(); return; }
             update(); AppServices.SaveSettings();
         }
         void Toggle(string name, bool enabled, Action<bool> assign)

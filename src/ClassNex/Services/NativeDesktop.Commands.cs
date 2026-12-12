@@ -34,6 +34,9 @@ internal sealed partial class NativeDesktop
             case "widgets": OpenSettings("widget-layout"); break;
             case NativeSettingsKeys.Profile: case "profile": App.OpenProfileEditor(); break;
             case "toggle-overlay": App.ToggleMainWindow(); break;
+            case "preview-splash":
+                if (!_overlay.IsVisible) App.ToggleMainWindow();
+                _overlay.ShowSkeleton(true); break;
             case "exit": App.ExitApp(); break;
             case Restart: App.RestartApplication(); break;
             case Login: App.OpenLoginWindow(); break;

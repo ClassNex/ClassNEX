@@ -12,4 +12,24 @@ namespace ClassNex.Models;
 /// <param name="Opacity">整个组件的不透明度。</param>
 public sealed record WidgetPresentation(double? Width = null, double? MinWidth = null, double? MaxWidth = null,
     string? Alignment = null, double[]? Margin = null, string? Background = null, double? BackgroundOpacity = null,
-    double? CornerRadius = null, double Opacity = 1);
+    double? CornerRadius = null, double Opacity = 1)
+{
+    /// <summary>临时关闭底色时仍保留颜色、透明度和圆角。</summary>
+    public bool BackgroundEnabled { get; init; } = true;
+    /// <summary>覆盖全局字体的组件级参数。</summary>
+    public ClassroomFont? Font { get; init; }
+    /// <summary>匹配时隐藏，Always 表示不使用隐藏规则。</summary>
+    public WidgetDisplayWhen HideWhen { get; init; }
+    /// <summary>暂停隐藏时保留匹配条件，便于恢复。</summary>
+    public bool HideRuleEnabled { get; init; } = true;
+}
+
+/// <summary>课堂字号层级，未指定的字段继承全局样式。</summary>
+/// <param name="Family">已安装的字体名称。</param>
+/// <param name="Weight">可选字重，默认保留组件自带字重。</param>
+/// <param name="Secondary">次要信息字号。</param>
+/// <param name="Body">正文字号。</param>
+/// <param name="Emphasis">强调字号。</param>
+/// <param name="Large">大号数字字号。</param>
+public sealed record ClassroomFont(string? Family = null, int? Weight = null, int? Secondary = null,
+    int? Body = null, int? Emphasis = null, int? Large = null);

@@ -47,7 +47,7 @@ internal sealed class ContainerWidget : WidgetBase
             foreach (var child in source)
             {
                 if (child == null || !child.IsEnabled || ReferenceEquals(child, Config) || WidgetRegistry.Find(child.Type) == null) continue;
-                if (index == _slots.Count || !ReferenceEquals(_slots[index].Widget.Config, child) || _slots[index].Widget.Type != child.Type)
+                if (index == _slots.Count || !ReferenceEquals(_slots[index].Widget.Config, child) || _slots[index].Widget.Type != child.Type || _slots[index].Widget.TypographyChanged)
                 {
                     RemoveFrom(index);
                     if (WidgetFactory.Build(child, _depth + 1) is not { } widget) continue;
@@ -65,7 +65,7 @@ internal sealed class ContainerWidget : WidgetBase
         for (var i = 0; i < _slots.Count; i++)
         {
             var (widget, host) = _slots[i];
-            var allowed = ctx.Allows(widget.Config.DisplayWhen);
+            var allowed = ctx.Allows(widget.Config);
             widget.SetClassroomVisibility(allowed);
             if (allowed) widget.Refresh(ctx);
             widget.ApplyPresentationIn(host);

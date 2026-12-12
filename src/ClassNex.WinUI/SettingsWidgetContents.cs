@@ -88,40 +88,56 @@ public sealed partial class NativeSettingsWindow
             var strip = Target("WidgetChildren", "容器中的组件", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, AllowDrop = true });
             var scroller = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollMode = ScrollMode.Disabled };
-            _body.Children.Add(scroller);
-            void Add(string type, int index)
+            _body.Children.Add(new Border { Child = scroller, CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 2, 6, 2),
+                BorderThickness = new Thickness(1), BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["ControlStrokeColorDefaultBrush"] });
+            var feedback = SettingCaption("拖到此处放入容器，拖回上方主界面行可移出。");
+            _body.Children.Add(feedback);
+            var vertical = current.Type == "stack";
+            strip.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
+            strip.Background = _clearSurface; strip.MinWidth = 160; strip.MinHeight = 42;
+            scroller.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            var hint = feedback.Text;
+            int Slot(DragEventArgs e)
             {
-                if (!Attached() || _contentTrail.Count >= WidgetConfig.MaxDepth || !HasSpace() || !WidgetRegistry.CatalogTypes.Any(w => w.Type == type)) return;
-                Change(children => children.Insert(Math.Clamp(index, 0, children.Count), new WidgetConfig { Type = type }));
+                var i = 0;
+                foreach (var button in strip.Children.OfType<Button>())
+                {
+                    var point = e.GetPosition(button);
+                    if (vertical ? point.Y < button.ActualHeight / 2 : point.X < button.ActualWidth / 2) break;
+                    i++;
+                }
+                return i;
             }
-            const string childFormat = "ClassNEX.WidgetChild";
-            WidgetConfig? dragging = null;
-            void Drops(UIElement element, int at)
+            DataPackageOperation Operation(DragEventArgs e) => e.DataView.Contains(WidgetTypeFormat) && remaining > 0 ? DataPackageOperation.Copy :
+                e.DataView.Contains(InstanceFormat) && _dragWidget != null && !_contentTrail.Contains(_dragWidget) ? DataPackageOperation.Move : DataPackageOperation.None;
+            strip.DragOver += (_, e) =>
             {
-                element.AllowDrop = true;
-                element.DragOver += (_, e) =>
+                e.AcceptedOperation = _contentTrail.Count >= WidgetConfig.MaxDepth ? DataPackageOperation.None : Operation(e);
+                feedback.Text = e.AcceptedOperation == DataPackageOperation.None ? "不能放入自身、后代或已满的容器。" : $"放入第 {Slot(e) + 1} 个位置";
+                e.Handled = true;
+            };
+            strip.DragLeave += (_, _) => feedback.Text = hint;
+            strip.Drop += async (_, e) =>
+            {
+                var operation = Operation(e); e.Handled = true; feedback.Text = hint;
+                if (operation == DataPackageOperation.None) return;
+                var slot = Slot(e); var moving = _dragWidget; var hold = e.GetDeferral();
+                try
                 {
-                    if (dragging is not null && e.DataView.Contains(childFormat)) e.AcceptedOperation = DataPackageOperation.Move;
-                    else if (e.DataView.Contains(WidgetTypeFormat) && _contentTrail.Count < WidgetConfig.MaxDepth) e.AcceptedOperation = DataPackageOperation.Copy;
-                    else return;
-                    e.Handled = true;
-                };
-                element.Drop += async (_, e) =>
-                {
-                    if (!Attached()) return;
-                    if (dragging is { } moved && e.DataView.Contains(childFormat))
+                    if (operation == DataPackageOperation.Copy && await e.DataView.GetDataAsync(WidgetTypeFormat) is string type) moving = new() { Type = type };
+                    if (moving == null || !strip.IsLoaded || !Attached()) return;
+                    CommitInputs();
+                    Edit(s =>
                     {
-                        e.Handled = true;
-                        Change(children => { var i = children.IndexOf(moved); if (i < 0) return; children.RemoveAt(i); children.Insert(Math.Clamp(i < at ? at - 1 : at, 0, children.Count), moved); });
-                    }
-                    else if (e.DataView.Contains(WidgetTypeFormat))
-                    {
-                        e.Handled = true; var hold = e.GetDeferral();
-                        try { if (await e.DataView.GetDataAsync(WidgetTypeFormat) is string type && strip.IsLoaded) Add(type, at); }
-                        finally { hold.Complete(); }
-                    }
-                };
-            }
+                        var roots = WidgetConfig.InDisplayOrder(s.Widgets).ToList();
+                        if (!WidgetDrop.Place(roots, moving, current, slot, 0, operation == DataPackageOperation.Copy))
+                        { feedback.Text = "无法放入该位置，请检查容器层级和容量。"; return; }
+                        s.Widgets = roots; _widgetIndex = roots.IndexOf(root); _contentTrail.Add(moving);
+                        _widgetShape = "!"; e.AcceptedOperation = operation;
+                    });
+                }
+                finally { hold.Complete(); }
+            };
             foreach (var child in current.Children ?? [])
             {
                 var slot = strip.Children.Count;
@@ -147,23 +163,13 @@ public sealed partial class NativeSettingsWindow
                     var place = siblings.IndexOf(current); siblings.Insert(place + 1, child); Reindex(siblings);
                 }));
                 var subtreeSize = WidgetTree(new[] { child }).Count();
-                Item("创建副本", remaining >= subtreeSize, () => Change(children => { if (HasSpace(WidgetTree(new[] { child }).Count()) && children.Contains(child)) children.Insert(children.IndexOf(child) + 1, child.Copy()); }));
+                Item("创建副本", remaining >= subtreeSize, () => Change(children => { if (HasSpace(WidgetTree(new[] { child }).Count()) && children.Contains(child)) { var copy = child.Copy(); children.Insert(children.IndexOf(child) + 1, copy); _contentTrail.Add(copy); } }));
                 Item("移除组件", true, () => Change(children => children.Remove(child)));
                 chip.ContextFlyout = menu; chip.CanDrag = true;
-                chip.DragStarting += (_, e) => { dragging = child; e.AllowedOperations = DataPackageOperation.Move; e.Data.SetData(childFormat, child.Type); };
-                chip.DropCompleted += (_, _) => dragging = null;
-                Drops(chip, slot); strip.Children.Add(chip);
+                chip.DragStarting += (_, e) => { _dragWidget = child; e.AllowedOperations = DataPackageOperation.Move; e.Data.SetData(InstanceFormat, child.Type); };
+                chip.DropCompleted += (_, _) => _dragWidget = null;
+                strip.Children.Add(chip);
             }
-            var picker = new MenuFlyout();
-            foreach (var type in WidgetRegistry.CatalogTypes)
-            {
-                var item = new MenuFlyoutItem { Text = type.DisplayName };
-                Identify(item, "WidgetChildAdd_" + type.Type, type.DisplayName);
-                item.Click += (_, _) => Add(type.Type, current.Children?.Count ?? 0); picker.Items.Add(item);
-            }
-            var add = Target("WidgetChildAdd", "添加子组件", new Button { Content = new FontIcon { Glyph = "\uE710", FontSize = 15 }, Flyout = picker,
-                IsEnabled = _contentTrail.Count < WidgetConfig.MaxDepth && remaining > 0 });
-            ToolTipService.SetToolTip(add, "添加子组件"); strip.Children.Add(add); Drops(strip, current.Children?.Count ?? 0);
         }
         void Weather()
         {

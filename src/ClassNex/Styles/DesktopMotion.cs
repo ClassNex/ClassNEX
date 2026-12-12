@@ -7,6 +7,12 @@ internal static class DesktopMotion
 {
     private static readonly UISettings SystemPreferences = new();
     internal static event Action? Changed;
+    private static int _level;
+    internal static void Apply(int level)
+    {
+        if (_level == level) return;
+        _level = level; Changed?.Invoke();
+    }
     static DesktopMotion() => SystemPreferences.AnimationsEnabledChanged += (_, _) => Changed?.Invoke();
     internal static readonly TimeSpan Enter = TimeSpan.FromMilliseconds(167);
     internal static readonly TimeSpan Exit = TimeSpan.FromMilliseconds(125);
@@ -26,8 +32,8 @@ internal static class DesktopMotion
         if (previous != IsEnabled) Changed?.Invoke();
     }
 
-    internal static bool IsEnabled => _reviewEnabled ?? (!ReducedForReview && SystemPreferences.AnimationsEnabled);
+    internal static bool IsEnabled => _level < 2 && (_reviewEnabled ?? (!ReducedForReview && SystemPreferences.AnimationsEnabled));
 #else
-    internal static bool IsEnabled => SystemPreferences.AnimationsEnabled;
+    internal static bool IsEnabled => _level < 2 && SystemPreferences.AnimationsEnabled;
 #endif
 }

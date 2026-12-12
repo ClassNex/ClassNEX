@@ -85,17 +85,25 @@ public sealed partial class NativeSettingsWindow
         _body.Children.Add(grip);
     }
 
-    private void AddWidgetCatalog(Action<string> add)
+    private void AddWidgetCatalog()
     {
+        var bar = new Grid { ColumnSpacing = 6 };
+        bar.ColumnDefinitions.Add(new()); bar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        var search = Target("WidgetSearch", "搜索组件", new TextBox { PlaceholderText = "搜索组件", MinWidth = 0 });
+        var category = Target("WidgetCategory", "分类", new ComboBox { ItemsSource = new[] { "全部", "内容", "容器" }, SelectedIndex = 0, MinWidth = 84 });
+        Grid.SetColumn(category, 1); bar.Children.Add(search); bar.Children.Add(category); _body.Children.Add(bar);
+        var tip = SettingCaption("拖动组件到上方的主界面行或选中的容器。");
+        _body.Children.Add(tip);
         var grid = Target("WidgetCatalog", "组件库", new Grid { HorizontalAlignment = HorizontalAlignment.Stretch });
         foreach (var entry in WidgetRegistry.CatalogTypes)
         {
-            var button = ActionButton("WidgetAdd_" + entry.Type, "添加" + entry.DisplayName, () => add(entry.Type));
+            var button = Target("WidgetAdd_" + entry.Type, "拖动添加" + entry.DisplayName, new Button { Tag = entry });
             button.Style = ButtonStyle("SubtleButtonStyle");
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.VerticalContentAlignment = VerticalAlignment.Center;
             button.Padding = new Thickness(0, 0, 8, 0); button.Height = 70; button.MinWidth = 0; button.CanDrag = true;
-            button.DragStarting += (_, args) => { args.AllowedOperations = DataPackageOperation.Copy; args.Data.SetData(WidgetTypeFormat, entry.Type); };
+            button.DragStarting += (_, args) => { button.Opacity = .55; args.AllowedOperations = DataPackageOperation.Copy; args.Data.SetData(WidgetTypeFormat, entry.Type); };
+            button.DropCompleted += (_, args) => { button.Opacity = 1; tip.Text = args.DropResult == DataPackageOperation.None ? "未添加。请拖到主界面行或容器内。" : "拖动组件到上方的主界面行或选中的容器。"; };
             ToolTipService.SetToolTip(button, entry.Description);
             var layout = new Grid { Height = 50 };
             layout.ColumnDefinitions.Add(new() { Width = new GridLength(24) });
@@ -116,18 +124,26 @@ public sealed partial class NativeSettingsWindow
             Grid.SetColumn(caption, 2); Grid.SetRow(caption, 1); layout.Children.Add(caption);
             button.Content = layout; grid.Children.Add(button);
         }
-        void Arrange(double width)
+        void Arrange(double width, bool filter = false)
         {
             var columns = Math.Max(1, (int)Math.Round(width / 225));
-            if (columns == grid.ColumnDefinitions.Count) return;
+            if (columns == grid.ColumnDefinitions.Count && !filter) return;
+            var matches = WidgetRegistry.Filter(search.Text, category.SelectedIndex).ToHashSet();
             grid.ColumnDefinitions.Clear(); grid.RowDefinitions.Clear();
             for (var i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            for (var i = 0; i < grid.Children.Count; i++)
+            var position = 0;
+            foreach (var cell in grid.Children.OfType<Button>())
             {
-                if (i % columns == 0) grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                var cell = (FrameworkElement)grid.Children[i]; Grid.SetColumn(cell, i % columns); Grid.SetRow(cell, i / columns);
+                var show = matches.Contains((WidgetTypeInfo)cell.Tag);
+                cell.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                if (!show) continue;
+                if (position % columns == 0) grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                Grid.SetColumn(cell, position % columns); Grid.SetRow(cell, position / columns); position++;
             }
+            tip.Text = position == 0 ? "没有符合条件的组件。" : "拖动组件到上方的主界面行或选中的容器。";
         }
+        search.TextChanged += (_, _) => Arrange(grid.ActualWidth, true);
+        category.SelectionChanged += (_, _) => Arrange(grid.ActualWidth, true);
         Arrange(_body.ActualWidth);
         grid.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
         _body.Children.Add(grid);

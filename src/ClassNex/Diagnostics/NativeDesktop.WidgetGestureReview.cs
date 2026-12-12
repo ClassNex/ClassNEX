@@ -34,6 +34,15 @@ internal sealed partial class NativeDesktop
             await Check("widget-radius-and-background-update-without-recreating-clock", () => Surface() is { CornerRadius.TopLeft: 10, Background: not null } shell && ReferenceEquals(child, shell.Child) &&
                 SettingsService.Load().Widgets.Last().Presentation is { CornerRadius: 10, BackgroundOpacity: .45 }, 4000);
             await Snapshot("native-widget-appearance.png", () => Settings.Content, true);
+            await Act("change-clock-large-type", () => Need<Wu.NumberBox>(Page, "WidgetFontLarge").Value = 26);
+            await Check("clock-font-level-reaches-live-widget-and-disk", () => Surface()?.Child is Ac.TextBlock { FontSize: 26 } &&
+                SettingsService.Load().Widgets.Last().Presentation?.Font?.Large == 26 && first.Presentation == null, 4000);
+            await Act("restore-clock-type-only", () => new ButtonAutomationPeer(Need<Wu.Button>(Page, "WidgetFontReset")).Invoke());
+            await Check("clock-type-reset-preserves-width", () => Surface() is { Width: 160, Child: Ac.TextBlock { FontSize: 20 } }, 4000);
+            child = await Ui(() => Surface()!.Child);
+            await Act("turn-off-instance-background", () => new ToggleSwitchAutomationPeer(Need<Wu.ToggleSwitch>(Page, "WidgetUseBackground")).Toggle());
+            await Check("disabled-background-preserves-saved-opacity", () => Surface() is { Background: null } &&
+                SettingsService.Load().Widgets.Last().Presentation is { BackgroundEnabled: false, BackgroundOpacity: .45 }, 4000);
             await Act("restore-clock-surface", () => new ButtonAutomationPeer(Need<Wu.Button>(Page, "WidgetAppearanceReset")).Invoke());
             await Check("reset-appearance-keeps-original-clock-control-and-settings", () => Surface() == null && child?.IsAttachedToVisualTree() == true &&
                 SettingsService.Load().Widgets is [{ Text: "班级公告" }, _, { Type: "clock", Presentation: null }], 4000);
@@ -97,7 +106,9 @@ internal sealed partial class NativeDesktop
                 });
                 await Check("drawer-edit-updates-same-clock-without-closing", () => drawer.IsVisible && Surface() is { Opacity: .75 } && SettingsService.Load().Widgets.Last().Presentation?.Opacity == .75, 4000);
                 await Act("close-clock-drawer", window.CloseDrawer);
-                await Check("closing-drawer-preserves-desktop-editor", () => !drawer.IsVisible && classroom.IsEditMode && Handle(clock) is { IsEffectivelyVisible: true }, 3000);
+                await Check("closing-drawer-preserves-desktop-editor", () => !drawer.IsVisible && classroom.IsEditMode && Handle(clock) is { IsEffectivelyVisible: true } last &&
+                    Handle(first) is { } start && window.InputHitTest(Center(start)) == start && window.InputHitTest(Center(last)) == last &&
+                    Math.Abs(Center(last).Y - window.Bounds.Height / 2) < 70, 3000);
 
                 Point begin = default, end = default;
                 await Act("desktop-grip-down", () =>

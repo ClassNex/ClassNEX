@@ -54,7 +54,7 @@ public sealed class DateWidget : WidgetBase
         View = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Height = CiPalette.IslandHeight,
+            MinHeight = CiPalette.IslandHeight,
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
@@ -81,8 +81,8 @@ public sealed class DateWidget : WidgetBase
         _date.Foreground = ink;
         _weekday.Foreground = CiPalette.WithOpacity(ink, 0.58);
         _weekday.FontSize = Size(9.5);
-        _weekday.LineHeight = Size(11);
+        _weekday.LineHeight = Math.Max(Size(11), _weekday.FontSize * 1.15);
         _date.FontSize = Size(15);
-        _date.LineHeight = Size(18);
+        _date.LineHeight = Math.Max(18 * Config.FontScale, _date.FontSize * 1.2);
     }
 }

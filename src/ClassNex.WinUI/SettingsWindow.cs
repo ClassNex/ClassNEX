@@ -21,7 +21,7 @@ public sealed partial class NativeSettingsWindow : Window
         new("widgets", "组件与主界面", "\uECA5", "调整桌面课表的内容、顺序和窗口行为。"),
         new("notification", "通知服务", "\uEA8F", "管理课堂提醒的时机和内容。"), new("account", "账户", "\uE77B", "ClassNEX ID 与浏览器登录。"),
         new("plugins", "插件市场", "\uE74C", "管理安装在这台电脑上的插件。"), new("central", "集控与自动化", "\uE968", "连接设备，查看课表与设置的同步状态。"),
-        new("nex", "NEX Intelligence与NEX AI", "\uE945", "配置课堂助手、权限和唤醒方式。"),
+        new("nex", "NEX Intelligence与 Copilot", "\uE945", "配置课堂助手、权限和唤醒方式。"),
         new("privacy", "隐私与安全性", "\uE72E", "查看本地数据和联网功能的使用方式。"), new("update", "更新", "\uE895", "查看已安装版本及公开发布记录。"),
         new("about", "关于", "\uE946", ""),
         new("startup", "启动与托盘", "\uE7E8", "开机自启、启动画面、URL 协议和托盘菜单。", "basic"),
@@ -315,7 +315,10 @@ public sealed partial class NativeSettingsWindow : Window
             case "home": HomePage(); break;
             case "basic":
                 CategoryList(info); Section("学期");
-                Date("SemesterStart", "单周起始日期", s => new DateTimeOffset(s.SingleWeekStartTime.Date), (s, value) => { if (value.HasValue) s.SingleWeekStartTime = value.Value.Date; });
+                Date("SemesterStart", "学期开始时间（单周起始日期）", s => new DateTimeOffset(s.SingleWeekStartTime.Date), (s, value) => { if (value.HasValue) s.SingleWeekStartTime = value.Value.Date; });
+                Number("RotationOffset", "周次偏移", -52, 52, s => s.WeekRotationOffset, (s, v) => s.WeekRotationOffset = v, "同时调整单双周和轮换周次。");
+                Number("RotationWeeks", "最大轮换周数", 2, 52, s => s.RotationWeeks, (s, v) => s.RotationWeeks = v, "不改变单双周课表。文本组件可用 {rotation} 显示轮换周次。");
+                StatusRow("RotationNow", "本周轮换", s => $"第 {s.RotationWeek(DateTime.Today)} 周");
                 break;
             case "widgets": case "nex": case "privacy": CategoryList(info); break;
             case "notification": NotificationOverview(info); break;
@@ -356,7 +359,7 @@ public sealed partial class NativeSettingsWindow : Window
         try
         {
             var theme = settings.ThemeMode switch { "light" => ElementTheme.Light, "dark" => ElementTheme.Dark, _ => ElementTheme.Default };
-            ApplyAccent(settings.ThemeAccentColor);
+            ApplyAccent(settings.EffectiveAccent);
             if (_shell.RequestedTheme != theme) _shell.RequestedTheme = theme;
             _refreshIdentity?.Invoke();
             foreach (var apply in _bindings) apply(settings);

@@ -93,13 +93,13 @@ public static partial class CiPalette
     public static IBrush AccentTint(double opacity) => WithOpacity(AccentBrush(), opacity);
 
     public static IBrush WidgetAccentBrush() =>
-        AppServices.Settings.ThemeAccentColor is { } value && Color.TryParse(value, out var accent)
+        AppServices.Settings.EffectiveAccent is { } value && Color.TryParse(value, out var accent)
             ? new SolidColorBrush(accent) : AccentBrush();
 
     public static IBrush WidgetAccentTint(double opacity) => WithOpacity(WidgetAccentBrush(), opacity);
 
     public static IBrush IslandSurfaceBrush() =>
-        AppServices.Settings.OverlayBackgroundColor is { } value && Color.TryParse(value, out var background)
+        AppServices.Settings.UseOverlayBackground && AppServices.Settings.OverlayBackgroundColor is { } value && Color.TryParse(value, out var background)
             ? new SolidColorBrush(background) : SurfaceBrush("ClassNexCanvasBrush", 1);
 
     public static IBrush ChipSurfaceBrush() =>

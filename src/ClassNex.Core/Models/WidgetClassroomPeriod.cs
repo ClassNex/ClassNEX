@@ -33,6 +33,10 @@ public readonly record struct WidgetClassroomPeriod(ClassTimeKind? Kind, bool No
         _ => true
     };
 
+    /// <summary>同时应用组件的显示范围和排除条件。</summary>
+    public bool Allows(WidgetConfig widget) => Allows(widget.DisplayWhen) &&
+        !(widget.Presentation is { HideRuleEnabled: true, HideWhen: > WidgetDisplayWhen.Always and <= WidgetDisplayWhen.NoLessonsToday and var hidden } && Allows(hidden));
+
     /// <summary>选择适用于当天的作息。仅当旧课表没有非课程时段时推断两节课之间的课间。</summary>
     public static WidgetClassroomPeriod At(TodaySummary day, TimeSpan now, IReadOnlyList<TemporaryTimeItem> basePeriods) =>
         At(day, now, basePeriods, out _);

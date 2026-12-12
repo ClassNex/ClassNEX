@@ -31,11 +31,23 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        if (DesktopInstance.Current is { Owner: false } && ApplicationLifetime is IClassicDesktopStyleApplicationLifetime duplicate)
+        {
+            duplicate.Exit += (_, _) => Microsoft.UI.Xaml.Application.Current.Exit();
+            duplicate.MainWindow = new Views.InstanceWindow();
+            duplicate.MainWindow.Show();
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
         
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             LogCrash(e.ExceptionObject as Exception);
-        Dispatcher.UIThread.UnhandledException += (_, e) => LogCrash(e.Exception);
-        TaskScheduler.UnobservedTaskException += (_, e) => LogCrash(e.Exception);
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            LogCrash(e.Exception);
+            if (AppServices.Settings is { TeachingSafeMode: true, CrashHandlingMode: 1 or 4 } && e.Exception is not OutOfMemoryException) e.Handled = true;
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) => { LogCrash(e.Exception); e.SetObserved(); };
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
@@ -58,6 +70,7 @@ public partial class App : Application
             }
             else if (!AppServices.Settings.IsOobeCompleted) ShowSetup(desktop, OobeMode.FirstRun);
             else StartClassroom(desktop);
+            DesktopInstance.Current?.Listen(HandleInstanceCommand);
         }
 
         base.OnFrameworkInitializationCompleted();
@@ -308,11 +321,15 @@ public partial class App : Application
                     Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
                     break;
                 case 2:
+                    if (Environment.GetEnvironmentVariable("CLASSNEX_CRASH_RECOVERY") == "1") return;
+                    Environment.SetEnvironmentVariable("CLASSNEX_CRASH_RECOVERY", "1");
                     var exe = Environment.ProcessPath;
                     if (!string.IsNullOrWhiteSpace(exe))
-                        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+                        DesktopInstance.StartReplacement();
                     Environment.Exit(1);
                     break;
+                case 3: Environment.Exit(1); break;
+                case 4: Dispatcher.UIThread.Post(() => (Current as App)?._trayIcon?.ReportError()); break;
             }
         }
         catch
@@ -339,10 +356,10 @@ public partial class App : Application
                 OpenProfileEditor();
                 break;
             case "show":
-                app._mainWindow?.Show();
+                app.HandleInstanceCommand(DesktopInstance.Command.Show);
                 break;
             case "hide":
-                app._mainWindow?.Hide();
+                app.HandleInstanceCommand(DesktopInstance.Command.Hide);
                 break;
             case "settings":
             default:
@@ -495,7 +512,7 @@ public partial class App : Application
         if (theme is null || Current is null)
             return;
 
-        Color? accent = AppServices.Settings.ThemeAccentColor is { } text && Color.TryParse(text, out var color) ? color : null;
+        Color? accent = AppServices.Settings.EffectiveAccent is { } text && Color.TryParse(text, out var color) ? color : null;
         if (theme.PreferUserAccentColor == accent.HasValue) theme.PreferUserAccentColor = !accent.HasValue;
         if (theme.CustomAccentColor != accent) theme.CustomAccentColor = accent;
 
@@ -518,27 +535,29 @@ public partial class App : Application
 
     
 
+    private bool HandleInstanceCommand(DesktopInstance.Command action)
+    {
+        if (action == DesktopInstance.Command.Restart) return true;
+        if (_mainWindow is not { } window) { _oobeWindow?.Activate(); return false; }
+        switch (action)
+        {
+            case DesktopInstance.Command.Settings: OpenSettings(); return true;
+            case DesktopInstance.Command.Profile: OpenProfileEditor(); return true;
+            case DesktopInstance.Command.Show: _desktop?.OverrideCurrentHideRule(); window.ShowClassroom(); break;
+            case DesktopInstance.Command.Hide: window.Hide(); break;
+            default: return false;
+        }
+        AppServices.Settings.IsMainWindowVisible = action == DesktopInstance.Command.Show;
+        AppServices.SaveSettings();
+        return window.IsVisible == AppServices.Settings.IsMainWindowVisible;
+    }
+
     public static void ToggleMainWindow()
     {
         if (Current is not App app)
             return;
 
-        var s = AppServices.Settings;
-
-        if (app._mainWindow is { IsVisible: true } visible)
-        {
-            visible.Hide();
-            s.IsMainWindowVisible = false;
-        }
-        else
-        {
-            app._mainWindow ??= new MainWindow();
-            app._mainWindow.Show();
-            app._mainWindow.Activate();
-            s.IsMainWindowVisible = true;
-        }
-
-        AppServices.SaveSettings();
+        app.HandleInstanceCommand(app._mainWindow?.IsVisible == true ? DesktopInstance.Command.Hide : DesktopInstance.Command.Show);
     }
 
     public static void OpenSettings(string page = "home")
@@ -550,8 +569,7 @@ public partial class App : Application
     {
         if (Current is not App app || app._desktop == null) return;
         app._desktop.OpenSettings("widget-layout");
-        var index = WidgetConfig.InDisplayOrder(AppServices.Settings.Widgets).ToList().IndexOf(config);
-        if (index >= 0) app._desktop.Settings?.SelectWidget(index);
+        app._desktop.Settings?.SelectWidget(config);
     }
 
     public static void OpenProfileEditor(int tabIndex = 0)
@@ -693,17 +711,10 @@ public partial class App : Application
     }
 
     
-    public static void RestartApplication()    {
-        try
-        {
-            if (!string.IsNullOrEmpty(Environment.ProcessPath))
-                Process.Start(new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = true });
-        }
-        catch
-        {
-            
-        }
-
+    public static void RestartApplication()
+    {
+        try { DesktopInstance.StartReplacement(); }
+        catch (Exception ex) { LogCrash(ex); return; }
         ExitApp();
     }
 
@@ -761,10 +772,10 @@ public partial class App : Application
             }),
             new Views.TrayMenuWindow.Item("\uE154", "应用设置…", () => OpenSettings()),
             Views.TrayMenuWindow.Separator,
-            new Views.TrayMenuWindow.Item("\uE412", "NEX Intelligence…", OpenNexChat,
+            new Views.TrayMenuWindow.Item("\uE412", "NEX Intelligence与 Copilot…", OpenNexChat,
                 "avares://ClassNex/Assets/Fonts/#lucide"),
             Views.TrayMenuWindow.Separator,
-            new Views.TrayMenuWindow.Item("\uE145", "重启 ClassNEX", RestartApp),
+            new Views.TrayMenuWindow.Item("\uE145", "重启 ClassNEX", RestartApplication),
             new Views.TrayMenuWindow.Item("\uE140", "退出", ExitApp),
         ];
         menu.Build(actions);
@@ -781,20 +792,7 @@ public partial class App : Application
     }
 
     
-    private void RestartApp()
-    {
-        try
-        {
-            if (!string.IsNullOrEmpty(Environment.ProcessPath))
-                Process.Start(new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = true });
-        }
-        catch
-        {
-            
-        }
 
-        ExitApp();
-    }
 
     
     private async Task LoadTimetableFromMenuAsync()

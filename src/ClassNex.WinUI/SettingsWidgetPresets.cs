@@ -148,7 +148,7 @@ public sealed partial class NativeSettingsWindow
             settings.Widgets = widgets;
             try { _bridge.SaveSettings(); }
             catch { settings.Widgets = previous; throw; }
-            _widgetIndex = 0; _widgetSelected = widgets.Count > 0; _widgetLibrary = !_widgetSelected;
+            _widgetIndex = 0; _selectedRoot = null; _widgetSelected = widgets.Count > 0; _widgetLibrary = !_widgetSelected;
             _widgetAdvanced = false; _contentTrail.Clear(); installed = true;
         }
         try

@@ -27,7 +27,8 @@ internal sealed partial class NativeDesktop
                 await Check("desktop-appearance-button-is-reachable", () => Entry() is { IsEffectivelyVisible: true, Bounds.Width: >= 32 }, 3500);
                 var entry = await Ui(() => Entry()!);
                 await Act("open-desktop-quick-appearance", () => entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
-                await Check("desktop-appearance-opens-with-two-live-sliders", () => OpenDrawer() is { IsVisible: true } p && p.GetVisualDescendants().OfType<Slider>().Count() == 2, 3500);
+                await Check("desktop-appearance-opens-with-four-live-sliders", () => OpenDrawer() is { IsVisible: true } p && p.GetVisualDescendants().OfType<Slider>().Count() == 4 &&
+                    p.GetVisualDescendants().OfType<ToggleSwitch>().Count() == 2, 3500);
                 var immediate = false;
                 await Act("drag-quick-appearance-sliders", () =>
                 {
@@ -44,6 +45,8 @@ internal sealed partial class NativeDesktop
                 await Act("close-desktop-appearance", () => window.Editor!.CloseDrawer());
                 var clock = new WidgetConfig { Type = "clock", ShowSeconds = true };
                 await Act("arrange-quick-row-actions", () => { AppServices.Settings.Widgets = [clock, new() { Type = "date", Order = 1 }]; AppServices.SaveSettings(); });
+                await Check("clock-row-is-mounted-before-menu-input", () => window.Editor!.GetVisualDescendants().OfType<Border>()
+                    .Any(h => ReferenceEquals(h.Tag, clock) && h.Bounds.Width > 0), 3500);
                 MenuItem RowItem(string caption)
                 {
                     var editor = window.Editor!;

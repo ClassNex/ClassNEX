@@ -200,7 +200,7 @@ public partial class NexChatWindow : AppWindow
     {
         var model = NexConfig.ResolveModel(AppServices.Settings);
         var configured = NexConfig.ResolveApiKey(AppServices.Settings).Length != 0;
-        AddNotice(configured ? $"可以询问课程和课表。当前模型：{model}。" : "请先在设置 → NEX Intelligence 中配置接口密钥。", false);
+        AddNotice(configured ? $"可以询问课程和课表。当前模型：{model}。" : "请先在设置 → NEX Intelligence与 Copilot 中配置接口密钥。", false);
     }
 
     private void AddUserBubble(string text)

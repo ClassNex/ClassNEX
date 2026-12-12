@@ -94,7 +94,16 @@ internal sealed class WindowsTrayIcon : IDisposable
         if (_button == 1 && !_disposed) OpenOnce(_pressAnchor, false);
     }
 
-    private void OpenOnce(PixelRect? anchor, bool keyboard, PixelPoint? reported = null)
+    internal void ReportError()
+    {
+        if (_disposed || !Registered) return;
+        var data = Data(_handle);
+        data.Flags = 0x10; data.Title = "ClassNEX"; data.InfoFlags = 2;
+        data.Info = "运行时发生异常，详情已记录到本机日志。";
+        Shell_NotifyIconW(1, ref data);
+    }
+
+    private void OpenOnce(PixelRect? anchor, bool keyboard, PixelPoint? reported = null, bool primary = false)
     {
         if (_button != 0)
         {
@@ -105,6 +114,16 @@ internal sealed class WindowsTrayIcon : IDisposable
         else if (!keyboard && Environment.TickCount64 - _lastOpen <= 500) return;
         _lastOpen = Environment.TickCount64;
         _hold.Stop();
+        if (primary && AppServices.Settings.IsOobeCompleted)
+        {
+            switch (AppServices.Settings.TrayPrimaryAction)
+            {
+                case 1: App.OpenSettings(); return;
+                case 2: App.ToggleMainWindow(); return;
+                case 3: App.OpenProfileEditor(); return;
+                case 4: App.OpenProfileEditor(3); return;
+            }
+        }
         _show(anchor, keyboard);
     }
 
@@ -134,7 +153,7 @@ internal sealed class WindowsTrayIcon : IDisposable
     private void Up(int button, PixelRect? anchor, PixelPoint? reported)
     {
         if (_button != 0 && _button != button) return;
-        OpenOnce(_pressAnchor ?? anchor, false, reported);
+        OpenOnce(_pressAnchor ?? anchor, false, reported, button == 1);
         _lastOpen = Environment.TickCount64;
         _button = 0;
         _pressAnchor = null;

@@ -33,7 +33,6 @@ public partial class MainWindow
         if (stacked == _stackedLesson) return;
         _stackedLesson = stacked;
         var grid = NotificationOverlayCoursePage;
-        grid.ColumnDefinitions[1].Width = stacked ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
         grid.RowDefinitions = stacked ? new RowDefinitions("Auto,Auto") : new RowDefinitions();
         grid.RowSpacing = stacked ? 3 : 0;
         foreach (var block in new[] { NotificationOverlayLeft, NotificationBreakCaption, NotificationPlainCaption })
@@ -69,17 +68,16 @@ public partial class MainWindow
                 var caption = NotificationOverlayLeft.IsVisible ? NotificationOverlayLeft : NotificationBreakCaption.IsVisible ? NotificationBreakCaption : NotificationPlainCaption;
                 var captionWidth = Natural(caption).Width;
                 NotificationOverlayTime.IsVisible = !string.IsNullOrWhiteSpace(NotificationOverlayTime.Text);
-                NotificationOverlayTime.Margin = new Thickness(NotificationOverlayTeacher.IsVisible ? 2 : 6, 0, 0, 0);
                 foreach (var label in NotificationLesson.Children.OfType<TextBlock>()) Natural(label);
                 var lessonWidth = Natural(NotificationLesson).Width;
                 var messageWidth = Natural(NotificationOverlayMessagePage).Width;
                 var inset = Across(NotificationCourseProvider.Margin);
-                var courseWidth = captionWidth + lessonWidth;
+                var courseWidth = 2 * Math.Max(captionWidth, lessonWidth);
                 width = Math.Min(limit, Math.Max(width, Math.Ceiling(inset + Math.Max(courseWidth, messageWidth))));
                 var inner = Math.Max(1, width - inset);
                 var stack = courseWidth > inner;
                 SetLessonRows(stack);
-                NotificationOverlayCoursePage.Width = stack ? inner : double.NaN;
+                NotificationOverlayCoursePage.Width = Math.Min(inner, Math.Ceiling(courseWidth));
                 FitText(caption, inner, stack && captionWidth > inner);
                 NotificationLesson.MaxWidth = stack ? Math.Max(1, inner - Across(NotificationLesson.Margin)) : double.PositiveInfinity;
                 foreach (var label in NotificationLesson.Children.OfType<TextBlock>())

@@ -14,6 +14,8 @@ namespace ClassNex;
 
 public partial class App
 {
+    private sealed record ReviewRail(double LeftProgress) : INotificationOverlayProgress;
+
     private static async Task ReviewReminderGeometryAsync(MainWindow window, Func<Window, string, string, int, Task> shot, Action<bool, string> check)
     {
         var settings = AppServices.Settings;
@@ -130,10 +132,13 @@ public partial class App
             var gap = (start.X - left.Right) / scale;
             var leftInset = left.X - body.Island.X; var rightInset = body.Island.Right - end.Right;
             var viewport = Box(Get<ScrollViewer>("NotificationBodyViewport"));
+            var columns = Box(Get<Grid>("NotificationOverlayCoursePage"));
             var labels = new[] { caption, first, subject, time };
             check(labels.All(text => WholeLineInside(text, body.Island) && WholeLineInside(text, viewport)) && subject.Text == sample.Body.Subject && time.Text == sample.Body.Time &&
                   Contains(body.Island, left) && Contains(body.Island, group) && ContainsX(group, start) && ContainsX(group, Box(subject)) && ContainsX(group, end) &&
-                  left.Y < group.Bottom && group.Y < left.Bottom && gap is >= 20 and <= 28 && Close(leftInset, rightInset),
+                  left.Y < group.Bottom && group.Y < left.Bottom && gap >= 22 &&
+                  Close(CenterX(columns), CenterX(body.Island)) && Close(CenterX(left), columns.X + columns.Width * .25) &&
+                  Close(CenterX(group), columns.X + columns.Width * .75),
                 $"{name}: complete single-line columns, balanced outer insets {leftInset}/{rightInset}px, gap={start.X - left.Right}px/{scale:0.###} measured px per lesson DIP={gap:0.#} DIP; viewport={viewport}, caption={left}, lesson={group}, subject={Box(subject)}, time={end}");
             if (capture) await shot(window, "reminder-geometry-" + sample.Key, mode, dpi);
             if (capture && sample.Seconds.HasValue)
@@ -147,7 +152,7 @@ public partial class App
                 window.UpdateNotificationOverlayCountdown(1000);
                 var wider = await Settle(() => count.Text == "1000" && Readable(caption), name + " four digits");
                 CheckPosition(wider, "four-digit countdown");
-                check(wider.Island.Width > narrower.Island.Width + 2 && Box(caption).Width > shortCaption.Width + 2 && Same(wider.Island, body.Island) &&
+                check(Same(wider.Island, narrower.Island) && Box(caption).Width > shortCaption.Width + 2 && Same(wider.Island, body.Island) &&
                       WholeLineInside(caption, wider.Island) && shortTextFits && Box(caption).Right < Box(first).X,
                     $"{name}: all digits still fit through 1411 → 999 → 1000; centered island {body.Island} → {narrower.Island} → {wider.Island}, caption {shortCaption} → {Box(caption)}");
             }
@@ -206,6 +211,27 @@ public partial class App
             check(Close(dragged.X, target.X) && Close(dragged.Y, target.Y) && Close(persisted.MainWindowLeft, target.X) && Close(persisted.MainWindowTop, target.Y) && persisted.ImportedDock == null,
                 $"Dragging the editing toolbar handle saved the classroom origin before the three reminders: target={target}, classroom={dragged}, persisted=({persisted.MainWindowLeft},{persisted.MainWindowTop})");
             for (var i = 0; i < cases.Length; i++) await Probe("dragged", i, true);
+            settings.Widgets = [new WidgetConfig { Type = "text", Text = "课堂", Presentation = new(Width: Math.Min(work.Width * .8, 1310) / ScreenScale(island) - 32) }];
+            Place(80, 80);
+            await Settle(AtRest, "wide classroom");
+            window.ShowNotificationMask("准备上课");
+            await Settle(() => mask.IsEffectivelyVisible && titleFace.Opacity >= .995, "reference mask");
+            const int remaining = 414;
+            window.ShowNotificationOverlay(new("", "体育", "", "09:20-10:05", "下节课是"), remaining, new ReviewRail(remaining / 600d));
+            await Settle(() => detail.IsEffectivelyVisible && subject.Text == "体育" && !mask.IsVisible, "reference");
+            var compact = Box(Get<Grid>("NotificationOverlayCoursePage"));
+            check(Math.Abs(window.CountdownProgressValue - remaining / 600d) < .001, "Reference frame samples the supplied remaining fraction, not a new full rail");
+            check(Close(CenterX(compact), CenterX(Box(island))) && Box(prefix).X - Box(Get<TextBlock>("NotificationOverlayLeft")).Right < 70 * ScreenScale(island), "Wide classroom keeps both reminder groups centered and close together");
+            await shot(window, "reminder-reference", mode, 120);
+            var teacher = Get<TextBlock>("NotificationOverlayTeacher");
+            check(!teacher.IsVisible, "Empty teacher takes no space");
+            window.ShowNotificationOverlay(new("", "体育与健康", "王老师", "09:20-10:05", "下节课是"), 413, null);
+            var named = await Settle(() => teacher.IsEffectivelyVisible && teacher.Text == "王老师" && !mask.IsVisible, "teacher");
+            check(WholeLineInside(teacher, named.Island) && Box(teacher).Right <= Box(time).X && Box(subject).Right <= Box(teacher).X, "Teacher fits between subject and time");
+            var longTitle = string.Concat(Enumerable.Repeat("九年级语文综合实践与整本书阅读", 5));
+            window.ShowNotificationOverlay(new("", longTitle, "", "09:20-10:05", "下节课是"), 412, null);
+            var stacked = await Settle(() => subject.Text == longTitle && subject.Bounds.Height > time.Bounds.Height * 2, "wrapped subject");
+            check(ContainsX(stacked.Island, Box(subject)) && Box(subject).Y >= Box(Get<TextBlock>("NotificationOverlayLeft")).Bottom, "Oversized course wraps below countdown inside work area");
         }
         finally
         {

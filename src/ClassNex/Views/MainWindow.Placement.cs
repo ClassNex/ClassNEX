@@ -223,6 +223,15 @@ public partial class MainWindow
         return new PixelPoint(x, y);
     }
 
+    internal void ShowClassroom()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (!IsVisible) Show();
+        EnforcePlacement();
+        QueuePlacement();
+        Activate();
+    }
+
     private void EnforcePlacement()
     {
         if (!IsVisible || _closed || GetIslandScreenRect() is not { } island || PlacementScreen() is not { } screen) return;

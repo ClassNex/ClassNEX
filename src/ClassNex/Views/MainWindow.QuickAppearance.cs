@@ -19,7 +19,30 @@ public partial class MainWindow
                     scale.ScaleX = scale.ScaleY = Math.Clamp(v * AppServices.Settings.FontScale, .4, 5);
             });
         QuickSlider(panel, "背景不透明度", 0, 1, .01, () => AppServices.Settings.BackgroundOpacity,
-            v => { AppServices.Settings.BackgroundOpacity = v; AppServices.SaveSettings(); }, v => IslandBackground.Opacity = v);
+            v => { AppServices.Settings.BackgroundOpacity = v; AppServices.SaveSettings(); }, v => { if (!AppServices.Settings.SplitOverlay) IslandBackground.Opacity = v; });
+        var settings = AppServices.Settings;
+        void Toggle(string title, bool current, Action<bool> change)
+        {
+            panel.Children.Add(new TextBlock { Text = title });
+            var toggle = new ToggleSwitch { IsChecked = current, OnContent = "开", OffContent = "关" };
+            toggle.IsCheckedChanged += (_, _) => { change(toggle.IsChecked == true); AppServices.SaveSettings(); };
+            panel.Children.Add(toggle);
+        }
+        Toggle("自定义背景颜色", settings.UseOverlayBackground, v => settings.UseOverlayBackground = v);
+        var color = new TextBox { Text = settings.OverlayBackgroundColor, Watermark = "背景色 #RRGGBB，留空跟随主题" };
+        void SaveColor()
+        {
+            var value = color.Text?.Trim();
+            if (!string.IsNullOrEmpty(value) && !Color.TryParse(value, out _)) { color.Text = settings.OverlayBackgroundColor; return; }
+            settings.OverlayBackgroundColor = string.IsNullOrEmpty(value) ? null : value; AppServices.SaveSettings();
+        }
+        color.LostFocus += (_, _) => SaveColor();
+        color.KeyDown += (_, e) => { if (e.Key == Key.Enter) SaveColor(); };
+        panel.Children.Add(color);
+        QuickSlider(panel, "圆角半径", 0, 64, 1, () => settings.OverlayCornerRadius ?? ClassroomCornerRadius,
+            v => { settings.OverlayCornerRadius = v; AppServices.SaveSettings(); });
+        QuickSlider(panel, "行间隔", 0, 80, 1, () => settings.OverlayRowSpacing, v => { settings.OverlayRowSpacing = v; AppServices.SaveSettings(); });
+        Toggle("分体主界面", settings.SplitOverlay, v => settings.SplitOverlay = v);
         var more = new Button { Content = "更多外观设置", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
         var grip = new Border { Name = "MoveIslandHandle", Background = Avalonia.Media.Brushes.Transparent,
             MinHeight = 36, Cursor = new Cursor(StandardCursorType.SizeAll), Focusable = true,
@@ -27,7 +50,7 @@ public partial class MainWindow
         Avalonia.Automation.AutomationProperties.SetName(grip, "拖动主界面");
         grip.PointerPressed += IslandPressed; grip.PointerMoved += IslandMoved; grip.PointerReleased += IslandReleased;
         grip.PointerCaptureLost += (_, e) => { if (e.Pointer == _placementPointer) FinishIslandDrag(false); };
-        panel.Children.Add(grip);
+        panel.Children.Insert(0, grip);
         more.Click += (_, _) => { close(); App.OpenSettings("appearance"); };
         panel.Children.Add(more);
         return panel;
@@ -48,7 +71,7 @@ public partial class MainWindow
             pending = false;
             if (Math.Abs(read() - slider.Value) > .001) commit(slider.Value);
         }
-        void Label() => label.Text = $"{name} · {slider.Value:P0}";
+        void Label() => label.Text = step >= 1 ? $"{name} · {slider.Value:0} px" : $"{name} · {slider.Value:P0}";
         Label();
         timer.Tick += (_, _) => Save();
         slider.ValueChanged += (_, _) => { Label(); preview?.Invoke(slider.Value); pending = true; timer.Stop(); timer.Start(); };

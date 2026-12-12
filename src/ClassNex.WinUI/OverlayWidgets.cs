@@ -9,11 +9,11 @@ namespace ClassNex.WinUI;
 public sealed partial class NativeOverlayWindow
 {
     private sealed record WidgetStyle(string Type, double Scale, string? Text, string? Color, bool Seconds, bool Flash,
-        bool Fade, double Spacing, bool ShowNext, string? CountdownName, DateTimeOffset? Target, bool CountdownAccent)
+        bool Fade, double Spacing, bool ShowNext, string? CountdownName, DateTimeOffset? Target, bool CountdownAccent, bool ImportedLiteralText)
     {
         internal static WidgetStyle From(WidgetConfig w) => new(w.Type ?? "", Clamp(w.FontScale, .5, 2.5, 1), w.Text,
             w.UseCustomFontColor ? w.FontColor : null, w.ShowSeconds, w.FlashTimeSeparator, w.FadeCompletedClasses,
-            Clamp(w.ScheduleSpacing, .5, 2, 1), w.ShowNextClass, w.CountdownName, w.CountdownTarget, w.UseCountdownAccent);
+            Clamp(w.ScheduleSpacing, .5, 2, 1), w.ShowNextClass, w.CountdownName, w.CountdownTarget, w.UseCountdownAccent, w.ImportedLiteralText);
     }
 
     private sealed record WidgetView(FrameworkElement View, Action<OverlaySnapshot>? Update, SchedulePart? Schedule = null);
@@ -23,7 +23,7 @@ public sealed partial class NativeOverlayWindow
 
     private void EnsureWidgets(AppSettings settings, bool force)
     {
-        var styles = settings.Widgets.Where(w => w.IsEnabled).OrderBy(w => w.Order).Select(WidgetStyle.From).ToArray();
+        var styles = WidgetConfig.InDisplayOrder(settings.Widgets.Where(w => w.IsEnabled)).Select(WidgetStyle.From).ToArray();
         if (_widgetsInitialized && !force && styles.AsSpan().SequenceEqual(_widgetStyles)) return;
         _widgetStyles = styles;
         _widgetsInitialized = true;
@@ -71,9 +71,10 @@ public sealed partial class NativeOverlayWindow
                     s.Now.ToString(style.Flash && s.Now.Second % 2 != 0 ? "HH mm" : "HH:mm")));
             case "text":
                 var free = Text(14.5);
-                return new(free, s => SetText(free, (style.Text ?? "{date}")
+                return new(free, s => SetText(free, style.ImportedLiteralText ? style.Text ?? "" : (style.Text ?? "")
                     .Replace("{date}", s.Today.DateText).Replace("{day}", s.Today.DayText).Replace("{time}", s.Now.ToString("HH:mm"))
                     .Replace("{parity}", s.Today.ParityText).Replace("{countdown}", s.CountdownText)
+                    .Replace("{rotation}", _bridge.ReadSettings().RotationWeek(s.Now).ToString())
                     .Replace("{current}", s.Today.Current?.Subject ?? "").Replace("{next}", s.Today.Next?.Subject ?? "")));
             case "countdown":
                 var countdown = Text(13.5);

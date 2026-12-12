@@ -3,7 +3,7 @@
         xmlns:ui="using:AvaloniaFluentUI.Controls"
         xmlns:wd="using:AvaloniaFluentUI.Windowing"
         x:Class="ClassNex.Views.NexChatWindow"
-        Title="NEX Intelligence"
+        Title="NEX Intelligence与 Copilot"
         Icon="/Assets/icon.ico"
         TitleBarHeight="48"
         IsTitleBarContentVisible="False"
@@ -115,7 +115,7 @@
                     <ui:FontIcon Glyph="&#xE412;"
                                  FontFamily="avares://ClassNex/Assets/Fonts/#lucide" FontSize="18"
                                  VerticalAlignment="Center"/>
-                    <TextBlock Text="NEX Intelligence" FontSize="14" VerticalAlignment="Center"/>
+                    <TextBlock Text="NEX Intelligence与 Copilot" FontSize="14" VerticalAlignment="Center"/>
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">

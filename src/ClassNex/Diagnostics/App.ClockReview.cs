@@ -170,15 +170,31 @@ public partial class App
             var ignored = DoubleClick(); await Settle();
             check(ignored is (1, false, false) && At(target) && settingsWindow.CurrentPageKey == "basic", $"Click-through prevents both dragging and shortcut activation: events={ignored.Seen}, handled={ignored.Handled}, capturedOnPress={ignored.Captured}; {Details()}");
             AppServices.Settings.IsClickThrough = false; AppServices.SaveSettings(); await Settle();
-            var info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ClassNex.exe"))
-                { WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false, CreateNoWindow = true };
+            var restart = Path.Combine(fixture, "clock-" + Guid.NewGuid().ToString("N"));
+            var app = Path.Combine(restart, "app");
+            var data = Directory.CreateDirectory(Path.Combine(restart, "data")).FullName;
+            File.Copy(Path.Combine(fixture, ".classnex-review"), Path.Combine(restart, ".classnex-review"));
+            File.Copy(SettingsService.SettingsPath, Path.Combine(data, "Settings.json"));
+            File.Copy(SettingsService.TimetableStoragePath, Path.Combine(data, "timetable.yaml"));
+            await Task.Run(() =>
+            {
+                foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory, "*", new EnumerationOptions
+                    { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                {
+                    var destination = Path.Combine(app, Path.GetRelativePath(AppContext.BaseDirectory, file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    File.Copy(file, destination);
+                }
+            });
+            var info = new ProcessStartInfo(Path.Combine(app, "ClassNex.exe"))
+                { WorkingDirectory = app, UseShellExecute = false, CreateNoWindow = true };
             foreach (var key in info.Environment.Keys.Where(k => k.StartsWith("CLASSNEX_REVIEW") || k.StartsWith("CLASSNEX_VERIFY")).ToArray()) info.Environment.Remove(key);
             info.Environment["CLASSNEX_REVIEW_CLOCK_RESTART"] = "1";
             using var other = Process.Start(info) ?? throw new InvalidOperationException("Could not restart the isolated client");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
             try { await other.WaitForExitAsync(timeout.Token); }
             finally { if (!other.HasExited) other.Kill(); }
-            var resultFile = Path.Combine(fixture, "clock-restart.json");
+            var resultFile = Path.Combine(restart, "clock-restart.json");
             if (!File.Exists(resultFile)) throw new InvalidOperationException($"The isolated clock process exited with code {other.ExitCode} without writing its result: {resultFile}");
             var result = await File.ReadAllTextAsync(resultFile);
             using var proof = JsonDocument.Parse(result);

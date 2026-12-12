@@ -101,7 +101,7 @@ internal sealed partial class NativeDesktop
             {
                 await Act("open-native-settings", () => { CompositionTarget.Rendering += SampleHome; host.OpenSettings(); });
                 await Check("native-home-rendered", () => peakHomes > 0 && Find<TextBlock>(Navigation, "SidebarAccountName") is { Text: "未登录" } && Settings.CurrentPageKey == "home", 8000);
-                await Check("exact-eleven-navigation-entries", () => Navigation.MenuItems.OfType<NavigationViewItem>().Select(x => x.Content as string).SequenceEqual(new[] { "主页", "通用", "组件与主界面", "通知服务", "账户", "插件市场", "集控与自动化", "NEX Intelligence与NEX AI", "隐私与安全性", "更新", "关于" }));
+                await Check("exact-eleven-navigation-entries", () => Navigation.MenuItems.OfType<NavigationViewItem>().Select(x => x.Content as string).SequenceEqual(new[] { "主页", "通用", "组件与主界面", "通知服务", "账户", "插件市场", "集控与自动化", "NEX Intelligence与 Copilot", "隐私与安全性", "更新", "关于" }));
                 await Act("reopen-home", () => host.OpenSettings());
                 await Task.Delay(400).ConfigureAwait(false);
                 await Check("one-home-on-first-open", () => renderError is null && peakHomes == 1 && !Frame.CanGoBack && Settings.CurrentPageKey == "home");
@@ -222,7 +222,7 @@ internal sealed partial class NativeDesktop
                 ("basic", "通用", [("startup", "启动与托盘"), ("runtime", "运行与恢复")]),
                 ("widgets", "组件与主界面", [("widget-layout", "组件布局"), ("appearance", "外观与主题"), ("window", "窗口行为")]),
                 ("notification", "通知服务", [("reminder-rules", "上下课提醒"), ("reminder-after-school", "放学提醒"), ("reminder-display", "提醒方式")]),
-                ("nex", "NEX Intelligence与NEX AI", [("nex-assistant", "课堂助手"), ("nex-wake", "唤醒方式")]),
+                ("nex", "NEX Intelligence与 Copilot", [("nex-assistant", "课堂助手"), ("nex-wake", "唤醒方式")]),
                 ("privacy", "隐私与安全性", [("privacy-storage", "本机数据"), ("privacy-services", "联网与权限")])
             ];
             foreach (var (parent, parentTitle, details) in categories)
@@ -298,7 +298,7 @@ internal sealed partial class NativeDesktop
 
         private async Task VerifyDeferredBreadcrumbFocus()
         {
-            const string parent = "NEX Intelligence与NEX AI", child = "nex-wake";
+            const string parent = "NEX Intelligence与 Copilot", child = "nex-wake";
             await Act("open-wake-focus-fixture", () => Settings.NavigateTo("nex"));
             await Check("wake-focus-fixture-index-ready", () => AtPage("nex", parent, "nex"), 4000);
             var depth = await Ui(() => Frame.BackStackDepth);

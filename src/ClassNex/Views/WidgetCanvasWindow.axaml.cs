@@ -24,6 +24,26 @@ public partial class WidgetCanvasWindow : Window
     private readonly List<(WidgetConfig Config, int Row, WidgetBase View)> _presenters = [];
     private readonly WidgetLayoutPresetStore _presets = new(Path.Combine(SettingsService.DataDirectory, "WidgetLayoutPresets.json"));
     private WidgetConfig? _selected, _properties;
+    private WidgetConfig? _container;
+    private IEnumerable<WidgetConfig> ActiveWidgets => _container == null
+        ? WidgetConfig.InDisplayOrder(AppServices.Settings.Widgets) : _container.Children ?? [];
+
+    private void SetContainer(WidgetConfig? container, WidgetConfig? selected = null)
+    {
+        if (_properties != null) CloseDrawer();
+        _container = container;
+        _selected = selected;
+        _pan = default;
+        RebuildLines();
+        PositionScene();
+    }
+
+    private void LeaveContainer(object? sender, RoutedEventArgs e)
+    {
+        if (_container == null) return;
+        var path = WidgetConfig.PathTo(AppServices.Settings.Widgets, _container);
+        SetContainer(path.Length > 1 ? path[^2] : null, _container);
+    }
     private bool _closed, _collapsed, _forceLayout, _compact;
     private int _queued;
     private double _zoom = 1;
@@ -46,6 +66,14 @@ public partial class WidgetCanvasWindow : Window
         Viewport.PointerPressed += PanPressed;
         Viewport.PointerMoved += PanMoved;
         Viewport.PointerReleased += (_, e) => { if (e.Pointer == _panPointer) e.Pointer.Capture(null); };
+        DragDrop.SetAllowDrop(Surface, true);
+        Surface.AddHandler(DragDrop.DragOverEvent, (_, e) =>
+        {
+            if (_dragType == null) return;
+            ShowDropHint(e.GetPosition(Viewport), null);
+            e.DragEffects = DragDropEffects.None;
+        });
+        Surface.AddHandler(DragDrop.DragLeaveEvent, (_, _) => Insertion.IsVisible = DragPreview.IsVisible = false);
         Viewport.PointerCaptureLost += (_, e) => { if (e.Pointer == _panPointer) _panPointer = null; };
         _clock.Tick += (_, _) => RefreshPreviews();
         ActualThemeVariantChanged += ThemeChanged;
@@ -90,10 +118,12 @@ public partial class WidgetCanvasWindow : Window
         {
             Interlocked.Exchange(ref _queued, 0);
             if (_closed) return;
-            var configs = WidgetConfig.InDisplayOrder(AppServices.Widgets.Widgets).Where(w => WidgetRegistry.Find(w.Type) != null);
-            if (_forceLayout || !configs.Select(w => (w, w.Row)).SequenceEqual(_presenters.Select(p => (p.Config, p.Row)))) RebuildLines();
-            else { foreach (var p in _presenters) p.View.ApplyPresentation(); RefreshPreviews(); }
-            if (_properties != null && !AppServices.Settings.Widgets.Contains(_properties)) CloseDrawer();
+            if (_container != null && WidgetConfig.PathTo(AppServices.Settings.Widgets, _container).Length == 0) SetContainer(null);
+            var configs = ActiveWidgets.Where(w => WidgetRegistry.Find(w.Type) != null);
+            if (_forceLayout || _wasVertical != VerticalFlow || _presenters.Any(p => p.View.TypographyChanged) || !configs.Select(w => (w, w.Row)).SequenceEqual(_presenters.Select(p => (p.Config, p.Row)))) RebuildLines();
+            else { foreach (var p in _presenters) p.View.ApplyPresentation(true); RefreshPreviews(); }
+            ApplyLineStyle();
+            if (_properties != null && !ActiveWidgets.Contains(_properties)) CloseDrawer();
             PositionScene();
         }, DispatcherPriority.Loaded);
     }
@@ -110,7 +140,7 @@ public partial class WidgetCanvasWindow : Window
             if (_cells.TryGetValue(p.Config, out var cell))
             {
                 cell.Host.Opacity = p.Config.IsEnabled ? 1 : .55;
-                cell.Placeholder.IsVisible = !p.View.DisplayView.IsVisible;
+                cell.Placeholder.IsVisible = !p.View.DisplayView.IsVisible || p.Config.Type == "text" && string.IsNullOrEmpty(p.Config.Text);
             }
         }
     }
@@ -149,7 +179,8 @@ public partial class WidgetCanvasWindow : Window
         _sceneScale.ScaleX = _sceneScale.ScaleY = scale;
         var size = Scene.Bounds.Size;
         Canvas.SetLeft(Scene, (Viewport.Bounds.Width - size.Width * scale) / 2 + _pan.X);
-        Canvas.SetTop(Scene, (Viewport.Bounds.Height - size.Height * scale) / 2 + _pan.Y);
+        var available = Viewport.Bounds.Height - (MainDrawer.IsVisible ? MainDrawer.Height : 0);
+        Canvas.SetTop(Scene, (available - size.Height * scale) / 2 + _pan.Y);
     }
     private void ZoomWheel(object? sender, PointerWheelEventArgs e)
     {
@@ -183,15 +214,9 @@ public partial class WidgetCanvasWindow : Window
     internal void ShowAppearance() => OpenDrawer("外观", new ScrollViewer { Content = _classroom.BuildQuickAppearance(CloseDrawer) }, AppearanceButton);
     private void ShowLibrary(int? row, Control source)
     {
-        var library = new WidgetLibraryPanel(row.HasValue);
-        library.DragStateChanged += dragging =>
-        {
-            if (_closed || !MainDrawer.IsVisible || !ReferenceEquals(DrawerContent.Content, library)) return;
-            _collapsed = dragging;
-            SetDrawerState();
-        };
-        library.AddRequested += type => { AddWidget(type, row ?? _selected?.Row ?? LastRow(), null, false); CloseDrawer(); };
-        OpenDrawer("组件库", library, source);
+        var library = new WidgetLibraryPanel();
+        library.DragStateChanged += type => { if (type == null) ClearDropHint(); else _dragType = type; };
+        OpenDrawer(row.HasValue ? "组件库 · 拖到目标行" : "组件库", library, source);
     }
     private void OpenProperties(WidgetConfig config, Control source)
     {
@@ -208,7 +233,7 @@ public partial class WidgetCanvasWindow : Window
         DrawerContent.IsVisible = !_collapsed;
         var label = _collapsed ? "展开" : "收起";
         CollapseButton.Content = Glyph(_collapsed ? "\uEC5E" : "\uEC5C"); ToolTip.SetTip(CollapseButton, label); AutomationProperties.SetName(CollapseButton, label);
-        OperateArea.IsVisible = _collapsed || !MainDrawer.IsVisible; ArrangeControls();
+        OperateArea.IsVisible = _collapsed || !MainDrawer.IsVisible; ArrangeControls(); PositionScene();
     }
     private void CollapseClick(object? s, RoutedEventArgs e) { _collapsed = !_collapsed; SetDrawerState(); }
     private void CloseDrawerClick(object? s, RoutedEventArgs e) => CloseDrawer();
@@ -216,11 +241,12 @@ public partial class WidgetCanvasWindow : Window
     {
         MainDrawer.IsVisible = false; DrawerContent.Content = null; _properties = null; _collapsed = false; OperateArea.IsVisible = true;
         if (!_closed) { if (_drawerSource?.IsAttachedToVisualTree() == true) _drawerSource.Focus(); else Viewport.Focus(); }
-        _drawerSource = null;
+        _drawerSource = null; ClearDropHint(); PositionScene();
+        if (!_closed) Viewport.UpdateLayout();
     }
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (!e.Handled && e.Key == Key.Escape) { if (MainDrawer.IsVisible) CloseDrawer(); else if (_selected != null) Select(null); else Close(); e.Handled = true; }
+        if (!e.Handled && e.Key == Key.Escape) { if (MainDrawer.IsVisible) CloseDrawer(); else if (_selected != null) Select(null); else if (_container != null) LeaveContainer(this, e); else Close(); e.Handled = true; }
         base.OnKeyDown(e);
     }
 }

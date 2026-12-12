@@ -11,24 +11,19 @@ public partial class WidgetLibraryPanel : UserControl
 {
     private static readonly DataFormat<string> WidgetTypeFormat = DataFormat.CreateStringApplicationFormat("ClassNEX.WidgetType");
     private (IPointer Pointer, Point Start, string Type)? _press;
-    public event Action<string>? AddRequested;
-    internal event Action<bool>? DragStateChanged;
+    internal event Action<string?>? DragStateChanged;
     internal Func<PointerEventArgs, IDataTransfer, DragDropEffects, Task<DragDropEffects>> StartDrag { get; set; } = DragDrop.DoDragDropAsync;
 
-    public WidgetLibraryPanel() : this(false) { }
-
-    public WidgetLibraryPanel(bool targetRow)
+    public WidgetLibraryPanel()
     {
         InitializeComponent();
         Gallery.ItemsSource = WidgetRegistry.CatalogTypes;
-        Hint.Text = targetRow ? "选择要添加的组件，或将组件拖动到主界面上即可添加组件。" : "将组件拖动到主界面上即可添加组件。";
-        AddSelection.IsVisible = targetRow;
-        Gallery.SelectionChanged += (_, _) => AddSelection.IsEnabled = Gallery.SelectedItem is WidgetTypeInfo;
+        void Filter() => Gallery.ItemsSource = WidgetRegistry.Filter(Search.Text, Category.SelectedIndex).ToArray();
+        Search.TextChanged += (_, _) => Filter();
+        Category.SelectionChanged += (_, _) => Filter();
         Gallery.AddHandler(PointerPressedEvent, OnPress, RoutingStrategies.Tunnel, true);
         Gallery.AddHandler(PointerMovedEvent, OnMove, RoutingStrategies.Tunnel, true);
         Gallery.AddHandler(PointerReleasedEvent, (_, _) => _press = null, RoutingStrategies.Tunnel, true);
-        Gallery.DoubleTapped += (_, e) => { if (ItemAt(e.Source) is { } item) { _press = null; e.Handled = true; AddRequested?.Invoke(item.Type); } };
-        Gallery.KeyDown += (_, e) => { if (e.Key == Key.Enter && Gallery.SelectedItem is WidgetTypeInfo) { e.Handled = true; AddSelected(this, e); } };
     }
 
     public static string? ReadDragType(DragEventArgs args)
@@ -64,14 +59,16 @@ public partial class WidgetLibraryPanel : UserControl
         data.Add(DataTransferItem.Create(WidgetTypeFormat, press.Type));
         try
         {
-            DragStateChanged?.Invoke(true);
-            await StartDrag(e, data, DragDropEffects.Copy);
+            DragStateChanged?.Invoke(press.Type);
+            var effect = await StartDrag(e, data, DragDropEffects.Copy);
+            Search.Watermark = effect == DragDropEffects.None ? "未添加，请拖到组件行或容器内" : "搜索组件，拖到上方添加";
         }
-        finally { DragStateChanged?.Invoke(false); }
-    }
-
-    private void AddSelected(object? sender, RoutedEventArgs args)
-    {
-        if (Gallery.SelectedItem is WidgetTypeInfo item) AddRequested?.Invoke(item.Type);
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            Search.Watermark = "拖动未完成，请重试";
+            System.Diagnostics.Trace.TraceWarning("Widget drag: {0}", ex.Message);
+        }
+        finally { DragStateChanged?.Invoke(null); }
     }
 }

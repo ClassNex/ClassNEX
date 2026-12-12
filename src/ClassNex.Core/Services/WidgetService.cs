@@ -86,13 +86,13 @@ public sealed class WidgetService : IWidgetService
     /// <inheritdoc />
     public WidgetConfig? Duplicate(WidgetConfig config)
     {
-        if (!Widgets.Contains(config) || !WidgetConfig.TryGetLayoutSize(Widgets, out var total) ||
+        if (!WidgetConfig.TryGetLayoutSize(Widgets, out var total) ||
             !WidgetConfig.TryGetLayoutSize([config], out var subtree) || subtree > WidgetConfig.MaxNodes - total) return null;
-        var list = InDisplayOrder();
+        if (Siblings(config) is not { } list) return null;
         var index = list.IndexOf(config);
         var copy = config.Copy();
         list.Insert(index + 1, copy);
-        Reindex();
+        Reindex(list);
         Save();
         return copy;
     }
@@ -100,15 +100,15 @@ public sealed class WidgetService : IWidgetService
     /// <inheritdoc />
     public void Remove(WidgetConfig config)
     {
-        if (!InDisplayOrder().Remove(config)) return;
-        Reindex();
+        if (Siblings(config) is not { } list || !list.Remove(config)) return;
+        Reindex(list);
         Save();
     }
 
     /// <inheritdoc />
     public void Move(WidgetConfig config, int delta)
     {
-        var list = InDisplayOrder();
+        if (Siblings(config) is not { } list) return;
         var index = list.IndexOf(config);
         var target = index + delta;
         if (index < 0 || target < 0 || target >= list.Count)
@@ -117,7 +117,7 @@ public sealed class WidgetService : IWidgetService
         config.Row = list[target].Row;
         list.RemoveAt(index);
         list.Insert(target, config);
-        Reindex();
+        Reindex(list);
         Save();
     }
 
@@ -136,9 +136,16 @@ public sealed class WidgetService : IWidgetService
         Save();
     }
 
-    private void Reindex()
+    private List<WidgetConfig>? Siblings(WidgetConfig config)
     {
-        var list = _settings().Widgets;
+        var path = WidgetConfig.PathTo(Widgets, config);
+        return path.Length switch { 0 => null, 1 => InDisplayOrder(), _ => path[^2].Children };
+    }
+
+    private void Reindex() => Reindex(_settings().Widgets);
+
+    private static void Reindex(List<WidgetConfig> list)
+    {
         for (var i = 0; i < list.Count; i++)
             list[i].Order = i;
     }

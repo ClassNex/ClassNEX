@@ -65,9 +65,11 @@ public partial class MainWindow : Window
     private static double ClassroomCornerRadius => EffectiveCornerRadius(CiPalette.IslandCornerRadius);
     private static double ClassroomReminderRadius => EffectiveCornerRadius(CiPalette.CardCornerRadius);
 
+    private readonly IImage? _defaultSplash;
     public MainWindow()
     {
         InitializeComponent();
+        _defaultSplash = SplashImage.Source;
         _hoverTransitions = HoverHost.Transitions;
         _railTransitions = OverlayTimeProgressBar.Transitions;
         _maskShadowTransitions = NotificationMaskShadow.Transitions;
@@ -160,6 +162,8 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        ++_splashGeneration;
+        if (_customSplash != null) HideSkeleton();
         _editor?.Close();
         MaskTitleViewport.ScrollChanged -= OnReminderScrollChanged;
         NotificationBodyViewport.ScrollChanged -= OnReminderScrollChanged;
@@ -187,6 +191,8 @@ public partial class MainWindow : Window
         if (_closed) return;
         if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(ApplySettings); return; }
         var s = AppServices.Settings;
+        DesktopMotion.Apply(s.MotionLevel);
+        if (_progressTimer.IsEnabled && _overlayProgress != null) _progressTimer.Interval = RailInterval;
         if (!CanPlaceIsland) FinishIslandDrag(false);
         SynchronizeWidgetInstances();
 
@@ -212,8 +218,12 @@ public partial class MainWindow : Window
 
         var vertical = s.Orientation == LayoutOrientation.Vertical;
         WidgetHost.Orientation = vertical || _layoutRows.Count > 0 ? Orientation.Vertical : Orientation.Horizontal;
-        WidgetHost.Spacing = _layoutRows.Count > 0 ? 4 : 0;
-        foreach (var row in _layoutRows.Values) row.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
+        WidgetHost.Spacing = _layoutRows.Count > 0 || vertical ? Math.Clamp(s.OverlayRowSpacing, 0, 80) : s.SplitOverlay ? 6 : 0;
+        foreach (var row in _layoutRows.Values)
+        {
+            row.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
+            row.Spacing = vertical ? Math.Clamp(s.OverlayRowSpacing, 0, 80) : s.SplitOverlay ? 6 : 0;
+        }
         UpdateWidgetEdges(vertical);
         WidgetViewport.HorizontalScrollBarVisibility = vertical ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden;
         WidgetViewport.VerticalScrollBarVisibility = !vertical && _layoutRows.Count == 0 ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden;
@@ -243,17 +253,18 @@ public partial class MainWindow : Window
         var multiple = visible.Count > 0 && visible[0].Row != visible[^1].Row;
         var vertical = AppServices.Settings.Orientation == LayoutOrientation.Vertical;
         WidgetHost.Orientation = multiple || vertical ? Orientation.Vertical : Orientation.Horizontal;
-        WidgetHost.Spacing = multiple ? 4 : 0;
+        var spacing = vertical ? Math.Clamp(AppServices.Settings.OverlayRowSpacing, 0, 80) : AppServices.Settings.SplitOverlay ? 6 : 0;
+        WidgetHost.Spacing = multiple ? Math.Clamp(AppServices.Settings.OverlayRowSpacing, 0, 80) : spacing;
         StackPanel host = WidgetHost;
         foreach (var config in visible)
         {
             var widget = WidgetFactory.Create(config);
             if (widget is null)
                 continue;
-            widget.ApplyPresentation();
+            widget.ApplyPresentation(root: true);
             if (multiple && !_layoutRows.TryGetValue(config.Row, out host!))
             {
-                host = new StackPanel { Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+                host = new StackPanel { Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = spacing };
                 _layoutRows.Add(config.Row, host);
                 WidgetHost.Children.Add(host);
             }
@@ -292,12 +303,12 @@ public partial class MainWindow : Window
         var i = 0;
         foreach (var config in WidgetConfig.InDisplayOrder(AppServices.Widgets.Widgets.Where(w => w.IsEnabled && WidgetRegistry.Find(w.Type) != null)))
         {
-            if (i >= _widgets.Count || !ReferenceEquals(_widgets[i].Config, config) || _widgets[i].Type != config.Type || _renderedRows.GetValueOrDefault(config) != config.Row)
+            if (i >= _widgets.Count || !ReferenceEquals(_widgets[i].Config, config) || _widgets[i].Type != config.Type || _widgets[i].TypographyChanged || _renderedRows.GetValueOrDefault(config) != config.Row)
             {
                 RebuildWidgets();
                 return;
             }
-            _widgets[i++].ApplyPresentation();
+            _widgets[i++].ApplyPresentation(root: true);
         }
         if (i != _widgets.Count) RebuildWidgets();
         else InvalidateWidgetVisibility();
@@ -306,7 +317,7 @@ public partial class MainWindow : Window
     private void InvalidateWidgetVisibility()
     {
         _widgetRulesDirty = true;
-        _hasWidgetFilters = _widgets.Any(w => w.Config.DisplayWhen != WidgetDisplayWhen.Always);
+        _hasWidgetFilters = _widgets.Any(w => w.Config.DisplayWhen != WidgetDisplayWhen.Always || w.Config.Presentation?.HideWhen > WidgetDisplayWhen.Always);
         _baseWidgetPeriods = null;
     }
 
@@ -326,7 +337,7 @@ public partial class MainWindow : Window
             if (!force && previous.Kind == _widgetPeriod.Kind && previous.NoLessonsToday == _widgetPeriod.NoLessonsToday) return false;
         }
         var changed = false;
-        foreach (var widget in _widgets) changed |= widget.SetClassroomVisibility(!useFilters || _widgetPeriod.Allows(widget.Config.DisplayWhen));
+        foreach (var widget in _widgets) changed |= widget.SetClassroomVisibility(!useFilters || _widgetPeriod.Allows(widget.Config));
         return changed;
     }
 
@@ -349,6 +360,8 @@ public partial class MainWindow : Window
 
     private void UpdateClassroomSurface()
     {
+        IslandBackground.Opacity = _nexPanelActive || AppServices.Settings.SplitOverlay && !_showingNotification && !SkeletonHost.IsVisible
+            ? 0 : Math.Clamp(AppServices.Settings.BackgroundOpacity, 0, 1);
         var visible = _hasClassroomContent || _showingNotification || _nexPanelActive || SkeletonHost.IsVisible;
         if (visible == LinePanel.IsHitTestVisible) return;
         LinePanel.Opacity = visible ? 1 : 0;
@@ -479,7 +492,6 @@ public partial class MainWindow : Window
         if (AppServices.Settings.ShowStartupSplash && !keepSkeleton)
         {
             ShowSkeleton();
-            DispatcherTimer.RunOnce(HideSkeleton, TimeSpan.FromMilliseconds(380));
         }
 
         if (double.IsNaN(IslandBackground.Width))
@@ -523,7 +535,6 @@ public partial class MainWindow : Window
         UpdateClassroomSurface();
         CardContent.IsVisible = true;
         CardContent.Opacity = 1;
-        IslandBackground.Opacity = Math.Clamp(AppServices.Settings.BackgroundOpacity, 0, 1);
         FitIslandToActivePanel();
         UpdateReminderAvailability();
         UpdateRunningState();
@@ -548,13 +559,35 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowSkeleton()    {
-        var brush = CiPalette.SkeletonBrush();
-        SkeletonBlock1.Background = brush;
-        SkeletonBlock2.Background = brush;
+    private int _splashGeneration;
+    private Avalonia.Media.Imaging.Bitmap? _customSplash;
+    internal async void ShowSkeleton(bool preview = false)
+    {
+        if (_showingNotification || _nexPanelActive || _closed) return;
+        if (SkeletonHost.IsVisible) HideSkeleton();
+        var generation = ++_splashGeneration;
+        var s = AppServices.Settings;
+        SplashTitle.Text = string.IsNullOrWhiteSpace(s.SplashText) ? "ClassNEX" : s.SplashText;
+        SplashState.IsVisible = s.SplashDetails;
+        SplashState.Text = $"课表已加载 · 今日 {AppServices.Day.Read(AppServices.ClassroomNow).Slots.Count} 节课";
+        SplashTitle.Foreground = SplashState.Foreground = CiPalette.PrimaryTextBrush();
         SkeletonHost.IsVisible = true;
         WidgetHost.IsVisible = false;
         UpdateClassroomSurface();
+        DispatcherTimer.RunOnce(() => { if (generation == _splashGeneration) HideSkeleton(); }, TimeSpan.FromMilliseconds(preview ? 2200 : s.SplashDetails ? 950 : 380));
+        if (s.SplashIcon is not { Length: > 0 } file || !Path.IsPathFullyQualified(file) || file.StartsWith(@"\\", StringComparison.Ordinal)) return;
+        try
+        {
+            var bitmap = await Task.Run(() =>
+            {
+                using var stream = File.OpenRead(file);
+                return Avalonia.Media.Imaging.Bitmap.DecodeToWidth(stream, 96);
+            });
+            if (_closed || generation != _splashGeneration || !SkeletonHost.IsVisible) { bitmap.Dispose(); return; }
+            _customSplash = bitmap; SplashImage.Source = bitmap;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        { System.Diagnostics.Trace.TraceWarning("启动图片不可用：{0}", ex.Message); }
     }
 
     private void HideSkeleton()
@@ -563,6 +596,10 @@ public partial class MainWindow : Window
             return;
 
         SkeletonHost.IsVisible = false;
+        if (_customSplash != null)
+        {
+            SplashImage.Source = _defaultSplash; _customSplash.Dispose(); _customSplash = null;
+        }
         WidgetHost.IsVisible = true;
         UpdateClassroomSurface();
     }

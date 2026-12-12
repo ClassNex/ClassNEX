@@ -62,7 +62,7 @@ public sealed class NexAgent : INexAgent
         var apiKey = NexConfig.ResolveApiKey(settings);
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            ErrorOccurred?.Invoke("请先在「设置 → NEX Intelligence」中配置接口密钥。");
+            ErrorOccurred?.Invoke("请先在「设置 → NEX Intelligence与 Copilot」中配置接口密钥。");
             return;
         }
 
