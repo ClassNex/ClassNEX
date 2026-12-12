@@ -59,6 +59,25 @@ internal sealed partial class NativeDesktop
                     AppServices.SaveSettings(); Settings.SelectWidget(1); Settings.NavigateTo("widget-layout");
                 });
                 await Check("widget-period-selector-starts-unrestricted", () => Find<Wu.ComboBox>(Page, "WidgetDisplayWhen") is { IsLoaded: true, SelectedIndex: 0, Items.Count: 5 }, 4000);
+                await Check("schedule-detail-modes-use-live-class-times", () =>
+                {
+                    var options = new WidgetConfig { Type = "schedule" };
+                    var schedule = new Widgets.ScheduleWidget { Config = options };
+                    var profile = AppServices.Schedule.Profile;
+                    var instant = date.ToDateTime(new TimeOnly(8, 10));
+                    var today = AppServices.Time.GetTodaySummary(profile, instant);
+                    bool Shows(string value, int minutes = 0)
+                    {
+                        schedule.Refresh(new() { Now = instant.AddMinutes(minutes), Today = today, Settings = AppServices.Settings, Profile = profile });
+                        return schedule.View.GetVisualDescendants().OfType<Ac.TextBlock>().Any(label => label.IsEffectivelyVisible && label.Text == value);
+                    }
+                    var expected = new[] { "08:00-08:40", "10m/40m", "-30m/40m", $"{.25:P0}", "-30min", "-30:00" };
+                    for (var i = 0; i < expected.Length; i++) { options.ExtraInfoType = i; if (!Shows(expected[i])) return false; }
+                    options.ShowTimeDetails = false; options.IsCountdownEnabled = true; options.IsNonExactCountdownEnabled = true;
+                    if (!Shows("<1min", 29)) return false;
+                    options.ShowTimeDetails = true; options.IsCountdownEnabled = false; options.ExtraInfoType = 4; options.ExtraInfo4ShowSecondsSeconds = 90;
+                    return Shows("-1:00", 29);
+                }, 4000);
                 await Act("set-clock-to-breaks-only", () => Need<Wu.ComboBox>(Page, "WidgetDisplayWhen").SelectedIndex = (int)WidgetDisplayWhen.Break);
                 await Check("widget-period-selection-persists-and-reaches-live-clock", () => SettingsService.Load().Widgets[1].DisplayWhen == WidgetDisplayWhen.Break &&
                     ContentAt(date, 30, false, false, false), 4000);

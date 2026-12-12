@@ -9,6 +9,49 @@ internal sealed partial class NativeDesktop
 {
     private sealed partial class NativeVerification
     {
+        private async Task VerifyWidgetStrip()
+        {
+            void Toggle(string id) => new ToggleButtonAutomationPeer(Need<ToggleButton>(Page, id)).Toggle();
+            void Click(string id) => new ButtonAutomationPeer(Need<Button>(Page, id)).Invoke();
+            double PreviewY() => Need<ScrollViewer>(Page, "WidgetPreview").TransformToVisual(Page).TransformPoint(default).Y;
+            await Act("open-schedule-in-strip", () =>
+            {
+                AppServices.Settings.Widgets = [new() { Type = "date" }, new() { Type = "schedule", Order = 1, ExtraInfoType = 0 },
+                    new() { Type = "text", Order = 2 }, new() { Type = "divider", Order = 3 },
+                    new() { Type = "stack", Order = 4, Children = [new() { Type = "text" }, new() { Type = "group", Order = 1, Children = [new() { Type = "divider" }] }] }];
+                AppServices.SaveSettings(); Settings.SelectWidget(1); Settings.NavigateTo("widget-layout");
+            });
+            await Check("schedule-opens-both-groups", () => Find<ComboBox>(Page, "WidgetExtraInfo") is { SelectedIndex: 0 } choice && Shown(choice) &&
+                Find<Expander>(Page, "WidgetCountdownOptions") is { IsExpanded: true } && Find<ToggleSwitch>(Page, "WidgetCountdown") is { IsOn: true }, 4500);
+            await Task.Delay(350);
+            await Snapshot("native-widget-schedule.png", () => Settings.Content, true);
+            var y = await Ui(PreviewY);
+            await Act("edit-schedule-info-and-scroll", () =>
+            {
+                Need<ComboBox>(Page, "WidgetExtraInfo").SelectedIndex = 3;
+                var scroll = Need<ScrollViewer>(Page, "WidgetDetailScroll"); scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+            });
+            await Check("schedule-preview-stays-fixed", () => Math.Abs(y - PreviewY()) < .01 && Need<ScrollViewer>(Page, "WidgetDetailScroll").VerticalOffset > 0 &&
+                Find<ComboBox>(Page, "WidgetTomorrow") is { } tomorrow && Shown(tomorrow), 4500);
+            await Act("edit-next-day-mode", () => Need<ComboBox>(Page, "WidgetTomorrow").SelectedIndex = 1);
+            await Check("schedule-options-persist", () => SettingsService.Load().Widgets[1] is { ExtraInfoType: 3, TomorrowScheduleShowMode: 1 }, 4000);
+            await Act("select-stack", () => Toggle("WidgetChip_4"));
+            await Check("selected-container-shows-children-action", () => Find<Button>(Page, "WidgetOpenChildren") is { } action && Shown(action), 4000);
+            await Act("open-stack-children", () => Click("WidgetOpenChildren"));
+            await Check("container-has-child-strip-and-library", () => Find<Grid>(Page, "WidgetChildren") is { AllowDrop: true } &&
+                Find<ToggleButton>(Page, "WidgetChild_1") is { CanDrag: true } chip && Shown(chip) && Find<SelectorBar>(Page, "WidgetLibrary") is { Items.Count: 2 } &&
+                Find<Button>(Page, "WidgetAdd_divider") is { CanDrag: true } divider && Shown(divider), 4000);
+            await Snapshot("native-widget-children.png", () => Settings.Content, true);
+            await Act("select-nested-container", () => Toggle("WidgetChild_1"));
+            await Check("nested-container-has-own-toolbar", () => Find<ToggleButton>(Page, "WidgetChild_1") is { IsChecked: true } && Find<Button>(Page, "WidgetOpenChildren") is { } open && Shown(open), 4000);
+            await Act("open-nested-container", () => Click("WidgetOpenChildren"));
+            await Check("nested-group-only-shows-own-items", () => Find<ToggleButton>(Page, "WidgetChild_1") == null && Find<ToggleButton>(Page, "WidgetChild_0") != null && Find<Button>(Page, "WidgetChildBack") is { } back && Shown(back), 4000);
+            await Act("back-to-parent-strip", () => Click("WidgetChildBack"));
+            await Check("return-restores-parent-selection", () => Find<ToggleButton>(Page, "WidgetChip_4") is { IsChecked: true } && Find<ToggleButton>(Page, "WidgetChild_1") != null && Find<Button>(Page, "WidgetChildBack") == null, 4000);
+            await Act("close-child-strip", () => Click("WidgetChildrenClose"));
+            await Check("closing-strip-keeps-hierarchy", () => Find<Grid>(Page, "WidgetChildren") == null && SettingsService.Load().Widgets[4].Children is [{ Type: "text" }, { Children: [{ Type: "divider" }] }], 4000);
+        }
+
         private async Task VerifyWidgetList()
         {
             var saved = await Ui(() => AppServices.Settings.Widgets.Select(w => w.Copy()).ToList());
@@ -19,6 +62,7 @@ internal sealed partial class NativeDesktop
             const string note = "本周值日班长";
             try
             {
+                await VerifyWidgetStrip();
                 await Act("open-widgets-with-known-order", () =>
                 {
                     AppServices.Settings.Widgets = [new() { Type = "clock", Order = 0 }, new() { Type = "text", Text = "班级公告", Order = 1 }];
@@ -34,15 +78,26 @@ internal sealed partial class NativeDesktop
                 await Act("select-text-in-horizontal-strip", () => new ToggleButtonAutomationPeer(Need<ToggleButton>(Page, "WidgetChip_1")).Toggle());
                 await Check("horizontal-selection-opens-matching-instance", () => Find<ToggleButton>(Page, "WidgetChip_1")?.IsChecked == true &&
                     Find<TextBox>(Page, "WidgetText") is { Text: "班级公告" } field && Shown(field), 4000);
-                await Act("split-horizontal-row", () => Need<ComboBox>(Page, "WidgetRow").SelectedIndex = 1);
+                await Snapshot("native-widget-text.png", () => Settings.Content, true);
+                async Task MoveLine(string step, string direction)
+                {
+                    MenuFlyout Menu() => (MenuFlyout)Need<Button>(Page, "WidgetOptions_1").Flyout;
+                    await Act(step + "-open", () => Click("WidgetOptions_1"));
+                    await Check(step + "-menu", () => Menu().IsOpen && Shown(Menu().Items.OfType<MenuFlyoutItem>().Single(i => i.Text == direction)), 4000);
+                    await Act(step, () => new MenuFlyoutItemAutomationPeer(Menu().Items.OfType<MenuFlyoutItem>().Single(i => i.Text == direction)).Invoke());
+                }
+                await MoveLine("split-horizontal-row", "向下移动一行");
+                await Check("split-rows-persist", () => SettingsService.Load().Widgets is [{ Type: "clock", Row: 0 }, { Type: "text", Row: 1 }], 4000,
+                    () => string.Join(" / ", AppServices.Settings.Widgets.Select(w => $"{w.Type}:{w.Row}")));
                 await Check("separate-rows-have-separate-visible-strips", () => Find<Grid>(Page, "WidgetStrip_0") is { } above && Find<Grid>(Page, "WidgetStrip_1") is { AllowDrop: true } below &&
-                    Shown(above) && Shown(below) && Origin(above, Page).Y + above.ActualHeight <= Origin(below, Page).Y &&
+                    Shown(above) && Shown(below) && Origin(above, Page).Y + above.ActualHeight <= Origin(below, Page).Y + .001 &&
                     SettingsService.Load().Widgets is [{ Type: "clock", Row: 0 }, { Type: "text", Row: 1 }], 4000);
                 await Snapshot("native-widget-rows.png", () => Settings.Content, true);
-                await Act("combine-horizontal-rows", () => Need<ComboBox>(Page, "WidgetRow").SelectedIndex = 0);
+                await MoveLine("combine-horizontal-rows", "向上移动一行");
                 await Check("merged-horizontal-row-drops-empty-strip", () => Find<Grid>(Page, "WidgetStrip_1") == null && Find<ToggleButton>(Page, "WidgetChip_1") is { IsChecked: true }, 4000);
                 await Act("open-per-row-library", () => Click("WidgetStripAdd_0"));
                 await Check("row-add-opens-component-library", () => Find<Button>(Page, "WidgetAdd_text") is { IsEnabled: true } add && Shown(add) && Find<ToggleButton>(Page, "WidgetChip_1")?.IsChecked == false, 4000);
+                await Snapshot("native-widget-library.png", () => Settings.Content, true);
                 await Act("restore-clock-inspector-from-row", () => new ToggleButtonAutomationPeer(Need<ToggleButton>(Page, "WidgetChip_0")).Toggle());
                 await Check("row-returns-from-library-to-clock", () => Find<ToggleSwitch>(Page, "WidgetSeconds") is { } originalClock && Shown(originalClock) && Frame.BackStackDepth == depth, 4000);
                 await Act("open-layout-context-menu", () => LayoutMenu().ShowAt(Need<ScrollViewer>(Page, "WidgetPreview")));
@@ -67,7 +122,8 @@ internal sealed partial class NativeDesktop
                 await Check("widget-copy-keeps-text-and-selection", () => List() is { SelectedIndex: 3 } &&
                     SettingsService.Load().Widgets is [_, _, { Text: note }, { Text: note }], 4000);
                 await Act("hide-widget-copy", () => new ToggleSwitchAutomationPeer(Need<ToggleSwitch>(Page, "WidgetEnabled")).Toggle());
-                await Check("hiding-copy-leaves-original-visible", () => SwitchShows("WidgetEnabled", false) &&
+                await Check("hiding-copy-leaves-original-visible", () => Find<ToggleSwitch>(Page, "WidgetEnabled") is { IsOn: false, IsEnabled: true } &&
+                    Find<TextBlock>(Page, "WidgetEnabled_State") is { Text: "关" } state && Shown(state) &&
                     SettingsService.Load().Widgets is [_, _, { IsEnabled: true }, { IsEnabled: false }], 4000);
                 await Act("move-widget-copy-up", () => Click("WidgetUp"));
                 await Check("widget-move-keeps-selected-instance", () => List() is { SelectedIndex: 2 } &&

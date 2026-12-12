@@ -225,6 +225,8 @@ public sealed partial class NativeSettingsWindow : Window
         if (previous == "widget-layout" && key != previous)
         {
             _widgetLibrary = true; _widgetSelected = _widgetAdvanced = _widgetListView = false;
+            _widgetContainer = null;
+            _catalogSelection = null;
             _contentTrail.Clear();
         }
         _page = page;
@@ -302,7 +304,7 @@ public sealed partial class NativeSettingsWindow : Window
             var width = viewport.ViewportWidth;
             if (width <= 0 || viewport.Content is not StackPanel body || body.Width == width) return;
             var compact = width < 550;
-            var inset = compact ? 16 : (AutomationProperties.GetAutomationId(viewport) == "Page_widget-layout" ? 40 : 28) + Math.Max(0, (width - 1080) / 2);
+            var inset = compact ? 16 : 28 + Math.Max(0, (width - 1080) / 2);
             body.Width = width;
             body.Padding = new Thickness(inset, compact ? 12 : 18, inset, compact ? 24 : 36);
         });
@@ -326,7 +328,7 @@ public sealed partial class NativeSettingsWindow : Window
             case "runtime": RuntimePage(); break;
             case "appearance": AppearancePage(); break;
             case "window": WindowPage(); break;
-            case "widget-layout": WidgetLayoutPage(); break;
+            case "widget-layout": WidgetLayoutPage(scroll); break;
             case "plugins": PluginsPage(); break;
             case "central": CentralPage(); break;
             case "privacy-storage": StoragePage(); break;

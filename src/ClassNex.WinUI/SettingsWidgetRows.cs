@@ -9,7 +9,7 @@ namespace ClassNex.WinUI;
 
 public sealed partial class NativeSettingsWindow
 {
-    private void AddWidgetRows(StackPanel master, List<WidgetConfig> sorted, Action<string, int, int?> insert)
+    private void AddWidgetRows(StackPanel master, List<WidgetConfig> sorted)
     {
 
         const string rowFormat = "ClassNEX.WidgetRow";
@@ -56,119 +56,28 @@ public sealed partial class NativeSettingsWindow
             var handle = Target("WidgetRowHandle_" + line, $"移动第 {line + 1} 行", new Button
             {
                 Style = ButtonStyle("SubtleButtonStyle"), Width = 20, MinWidth = 0, Height = 40, Padding = new Thickness(0),
-                CanDrag = true, Content = WidgetIcon("\uEE49", 14), Opacity = 0, Flyout = rowMenu
+                CanDrag = true, Content = WidgetIcon("\uEE49", 14), Opacity = .75, Flyout = rowMenu
             });
             handle.DragStarting += (_, e) => { draggedRow = row; e.AllowedOperations = DataPackageOperation.Move; e.Data.SetData(rowFormat, "row"); };
             handle.DropCompleted += (_, _) => draggedRow = null;
-            surface.PointerEntered += (_, _) => handle.Opacity = .8;
-            surface.PointerExited += (_, _) => { if (handle.FocusState == FocusState.Unfocused) handle.Opacity = 0; };
-            handle.GotFocus += (_, _) => handle.Opacity = 1; handle.LostFocus += (_, _) => handle.Opacity = 0;
+            surface.PointerEntered += (_, _) => surface.Background = WidgetBrush("SubtleFillColorSecondaryBrush");
+            surface.PointerExited += (_, _) => surface.Background = _clearSurface;
             surface.Children.Add(handle);
-            var strip = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            var scroll = new ScrollViewer { Content = strip, HorizontalScrollMode = ScrollMode.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                HorizontalContentAlignment = HorizontalAlignment.Center, IsTabStop = false };
-            Grid.SetColumn(scroll, 1); surface.Children.Add(scroll); master.Children.Add(surface);
-            var guide = new Border { Width = 3, Height = 30, Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
-                IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
-            Grid.SetColumnSpan(guide, 3); surface.Children.Add(guide);
-            surface.DragLeave += (_, _) => guide.Visibility = Visibility.Collapsed;
-            foreach (var (widget, index) in sorted.Select((widget, index) => (widget, index)).Where(x => x.widget.Row == row))
+            var members = sorted.Where(w => w.Row == row).ToArray();
+            BuildWidgetStrip(surface, sorted, members, null, row, rowFormat, () => draggedRow, (sourceRow, below) =>
             {
-                var name = WidgetRegistry.DisplayNameOf(widget.Type);
-                var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                label.Children.Add(WidgetIcon(WidgetRegistry.GlyphOf(widget.Type), 14));
-                label.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
-                var selected = _widgetSelected && index == _widgetIndex;
-                var chip = Target("WidgetChip_" + index, name, new ToggleButton
-                {
-                    Content = label, Tag = index, CanDrag = true, IsChecked = selected,
-                    Background = _clearSurface, BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center,
-                    MinWidth = 0, Height = 34, Padding = new Thickness(8, 0, 8, 0), Opacity = widget.IsEnabled ? 1 : .55
-                });
-                var menu = new MenuFlyout();
-                void Move(int offset) => ChangeWidgetLayout(items =>
-                {
-                    if (!items.SequenceEqual(sorted)) return;
-                    _widgetIndex = index + offset; widget.Row = items[_widgetIndex].Row; items.RemoveAt(index); items.Insert(_widgetIndex, widget);
-                    _widgetSelected = true; _widgetLibrary = false;
-                });
-                void Remove() => ChangeWidgetLayout(items => { if (items.SequenceEqual(sorted)) items.RemoveAt(index); });
-                var up = WidgetMenuItem("WidgetPrev_" + index, "向前移动", () => Move(-1)); up.IsEnabled = index > 0;
-                var down = WidgetMenuItem("WidgetNext_" + index, "向后移动", () => Move(1)); down.IsEnabled = index + 1 < sorted.Count;
-                menu.Items.Add(up); menu.Items.Add(down);
-                menu.Items.Add(WidgetMenuItem("WidgetDuplicate_" + index, "创建副本", () => ChangeWidgetLayout(items =>
-                {
-                    if (!items.SequenceEqual(sorted) || WidgetTree(items).Count() + WidgetTree(new[] { widget }).Count() > WidgetConfig.MaxNodes) return;
-                    items.Insert(index + 1, widget.Copy()); _widgetIndex = index + 1; _widgetSelected = true; _widgetLibrary = false;
-                })));
-                menu.Items.Add(WidgetMenuItem("WidgetRemove_" + index, "移除组件", Remove));
-                chip.ContextFlyout = menu;
-                _bindings.Add(_ => ToolTipService.SetToolTip(chip, widget.Type == "text" && !string.IsNullOrWhiteSpace(widget.Text) ? widget.Text : name));
-                chip.Checked += (_, _) => { if (_widgetLibrary || index != _widgetIndex) SelectWidget(index); };
-                chip.Unchecked += (_, _) => { if (chip.IsLoaded && selected) { if (_widgetLibrary) SelectWidget(index); else chip.IsChecked = true; } };
-                chip.DragStarting += (_, e) => { _dragWidget = widget; e.AllowedOperations = DataPackageOperation.Move; e.Data.SetData(InstanceFormat, "row"); };
-                chip.DropCompleted += (_, _) => _dragWidget = null;
-                strip.Children.Add(chip);
-                if (!selected) continue;
-                var more = WidgetIconButton("WidgetOptions_" + index, "更多选项…", "\uEBAC");
-                more.Flyout = menu; more.Width = 28; strip.Children.Add(more);
-                var remove = WidgetIconButton("WidgetRemove", "删除", "\uE61D", Remove); remove.Width = 28; strip.Children.Add(remove);
-            }
+                var position = lineIndex + (below ? 1 : 0);
+                MoveRow(sourceRow, position - (position > Array.IndexOf(rows, sourceRow) ? 1 : 0));
+            });
+            master.Children.Add(surface);
             if (_widgetSelected && sorted.Count > 0 && sorted[_widgetIndex].Row == row)
             {
                 var add = WidgetIconButton("WidgetStripAdd_" + line, "在这一行添加组件", "\uE00D", OpenLibrary);
-                add.Width = 20; Grid.SetColumn(add, 2); surface.Children.Add(add);
+                add.Width = 20; add.Opacity = 0; Grid.SetColumn(add, 2); surface.Children.Add(add);
+                surface.PointerEntered += (_, _) => add.Opacity = 1;
+                surface.PointerExited += (_, _) => add.Opacity = 0;
+                add.GotFocus += (_, _) => add.Opacity = 1;
             }
-            DataPackageOperation Operation(DragEventArgs e) => e.DataView.Contains(WidgetTypeFormat) ? DataPackageOperation.Copy :
-                draggedRow.HasValue && e.DataView.Contains(rowFormat) ? DataPackageOperation.Move :
-                _dragWidget != null && e.DataView.Contains(InstanceFormat) ? DataPackageOperation.Move : DataPackageOperation.None;
-            int Insertion(DragEventArgs e)
-            {
-                foreach (var chip in strip.Children.OfType<ToggleButton>())
-                    if (e.GetPosition(chip).X < chip.ActualWidth / 2) return (int)chip.Tag;
-                return sorted.FindLastIndex(w => w.Row == row) + 1;
-            }
-            surface.DragOver += (_, e) =>
-            {
-                var operation = Operation(e);
-                if (operation == DataPackageOperation.None) return;
-                var at = Insertion(e);
-                var blocks = strip.Children.OfType<ToggleButton>();
-                var next = blocks.FirstOrDefault(c => (int)c.Tag == at);
-                var reference = next ?? blocks.LastOrDefault();
-                var x = reference == null ? surface.ActualWidth / 2 : reference.TransformToVisual(surface).TransformPoint(default).X + (next == null ? reference.ActualWidth : 0);
-                guide.Margin = new Thickness(Math.Clamp(x, 0, Math.Max(0, surface.ActualWidth - 3)), 0, 0, 0);
-                guide.Visibility = Visibility.Visible;
-                e.AcceptedOperation = operation; e.Handled = true;
-            };
-            surface.Drop += async (_, e) =>
-            {
-                guide.Visibility = Visibility.Collapsed;
-                var operation = Operation(e);
-                if (operation == DataPackageOperation.None) return;
-                var before = Insertion(e); var moving = _dragWidget;
-                e.AcceptedOperation = operation; e.Handled = true;
-                if (draggedRow is { } sourceRow && e.DataView.Contains(rowFormat))
-                {
-                    var position = lineIndex + (e.GetPosition(surface).Y >= surface.ActualHeight / 2 ? 1 : 0);
-                    MoveRow(sourceRow, position - (position > Array.IndexOf(rows, sourceRow) ? 1 : 0)); return;
-                }
-                if (operation == DataPackageOperation.Move && moving != null)
-                {
-                    var from = sorted.IndexOf(moving);
-                    if (from >= 0 && moving.Row == row && (before == from || before == from + 1)) return;
-                    ChangeWidgetLayout(items =>
-                    {
-                        if (!items.SequenceEqual(sorted) || !WidgetDrop.Place(items, moving, null, before, row)) return;
-                        _widgetIndex = items.IndexOf(moving); _widgetLibrary = false; _widgetSelected = true; _widgetAdvanced = false;
-                    });
-                    return;
-                }
-                var deferral = e.GetDeferral();
-                try { if (await e.DataView.GetDataAsync(WidgetTypeFormat) is string type && !_closed && surface.IsLoaded) insert(type, row, before); }
-                finally { deferral.Complete(); }
-            };
         }
     }
 }

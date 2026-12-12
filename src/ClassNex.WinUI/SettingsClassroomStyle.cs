@@ -55,10 +55,23 @@ public sealed partial class NativeSettingsWindow
         ActionRow(prefix + "Reset", "恢复默认字体与字号", "重置", () => { CommitInputs(); Edit(s => set(s, null)); });
     }
 
-    private void ColorRow(string id, string label, Func<AppSettings, string?> get, Action<AppSettings, string?> set)
+    private void ColorRow(string id, string label, Func<AppSettings, string?> get, Action<AppSettings, string?> set) =>
+        Row(label, "", ColorButton(id, label, get, set));
+
+    private Button ColorButton(string id, string label, Func<AppSettings, string?> get, Action<AppSettings, string?> set, bool swatch = false)
     {
         var button = Target(id, label, new Button());
-        _bindings.Add(s => button.Content = get(s) is { Length: > 0 } value && value != "system" ? value : "跟随主题");
+        if (swatch)
+        {
+            var preview = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(2) };
+            var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            group.Children.Add(preview); group.Children.Add(new FontIcon { Glyph = "\uE70D", FontSize = 10 });
+            button.Content = group; button.Padding = new Thickness(1, 1, 8, 1);
+            _bindings.Add(s => preview.Background = get(s) is { Length: 7 or 9 } raw && raw[0] == '#' && uint.TryParse(raw.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out var argb)
+                ? new SolidColorBrush(Color.FromArgb(raw.Length == 9 ? (byte)(argb >> 24) : (byte)255, (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb))
+                : WidgetBrush("TextFillColorPrimaryBrush"));
+        }
+        else _bindings.Add(s => button.Content = get(s) is { Length: > 0 } value && value != "system" ? value : "跟随主题");
         button.Click += (_, _) =>
         {
             var value = get(_bridge.ReadSettings());
@@ -81,7 +94,7 @@ public sealed partial class NativeSettingsWindow
             reset.Click += (_, _) => { dirty = false; Edit(s => set(s, null)); flyout.Hide(); };
             flyout.Closed += (_, _) => Save(); flyout.ShowAt(button);
         };
-        Row(label, "", button);
+        return button;
     }
 
     private async Task<StorageFile?> SelectImage()

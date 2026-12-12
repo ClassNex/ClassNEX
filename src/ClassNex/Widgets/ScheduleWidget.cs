@@ -28,6 +28,10 @@ public sealed class ScheduleWidget : WidgetBase
     private IReadOnlyList<TemporaryTimeItem>? _periodTemplate;
     private TimeSpan _periodFrom, _periodUntil;
     private CourseSlot? _next;
+    private (DateTime Day, List<CourseSlot> Slots, string TomorrowParity, bool Mark, int Mode) _reference;
+    private List<CourseSlot>? _tomorrow;
+    private HashSet<TimeSpan>? _changes;
+    private (bool Enabled, string? Text) _placeholder;
     private (double Font, double Spacing, bool Fade, int Width, bool OnlyCurrent, bool HideFinished, bool Details, int Seconds) _viewOptions;
     private TimeSpan _currentStart;
     private TimeSpan _currentEnd;
@@ -88,14 +92,45 @@ public sealed class ScheduleWidget : WidgetBase
             _periodFrom = now;
             _periodUntil = period.Until;
         }
-        if (day.IsEmpty && cur is null)
+        var budget = double.IsFinite(ctx.ScheduleWidth) ? (int)Math.Max(100, Math.Floor(ctx.ScheduleWidth / 4) * 4) : 560;
+        var tomorrow = ctx.Now.Date.AddDays(1);
+        var reference = (ctx.Now.Date, day.Slots, Config.TomorrowScheduleShowMode == 0 ? "" : AppServices.Time.GetCurrentParity(tomorrow),
+            Config.HighlightChangedClass, Config.TomorrowScheduleShowMode);
+        if (_reference != reference)
         {
-            ShowPlaceholder("empty");
+            _reference = reference;
+            _tomorrow = Config.TomorrowScheduleShowMode == 0 ? null : AppServices.Time.GetTodaySlots(ctx.Profile, tomorrow);
+            _changes = null;
+            if (Config.HighlightChangedClass && ctx.Profile.TemporarySchedules.ContainsKey(DateOnly.FromDateTime(ctx.Now)))
+            {
+                var original = AppServices.Time.GetDaySlots(ctx.Profile, day.DayNumber, day.Parity);
+                _changes = day.Slots.Where(slot => original.Any(b => b.Start == slot.Start && b.End == slot.End && b.Subject != slot.Subject))
+                    .Select(slot => slot.Start).ToHashSet();
+            }
+            _state = null;
+        }
+        var noDisplay = cur == null && (day.IsEmpty || day.IsFinished && Config.HideFinishedClass);
+        var showTomorrow = Config.TomorrowScheduleShowMode switch
+        {
+            1 => day.IsFinished && cur == null, 2 => true, 3 => noDisplay, _ => false
+        };
+        if (showTomorrow && _tomorrow is { Count: > 0 } nextDay)
+        {
+            if (_state == "tomorrow" && _viewOptions.Font == Config.FontScale && _viewOptions.Spacing == Config.ScheduleSpacing && _viewOptions.Width == budget) return;
+            _state = "tomorrow"; _viewOptions.Font = Config.FontScale; _viewOptions.Spacing = Config.ScheduleSpacing; _viewOptions.Width = budget;
+            ClearCurrent(); CurrentProgress = null; _root.Children.Clear();
+            _root.Children.Add(Pill(Text("明天", Size(CiSecondary), CiPalette.WidgetAccentBrush()), padding: 7, margin: new Thickness(0, 0, WidgetGap, 0)));
+            foreach (var slot in nextDay) _root.Children.Add(BuildMinimized(slot, false));
+            FitToViewport(nextDay, null, budget);
+            return;
+        }
+        if (noDisplay || Config.TomorrowScheduleShowMode == 2)
+        {
+            ShowPlaceholder(day.IsFinished && Config.TomorrowScheduleShowMode != 2 ? "finished" : "empty");
             return;
         }
 
         var slots = day.Slots;
-        var budget = double.IsFinite(ctx.ScheduleWidth) ? (int)Math.Max(100, Math.Floor(ctx.ScheduleWidth / 4) * 4) : 560;
         var options = (Config.FontScale, Config.ScheduleSpacing, Config.FadeCompletedClasses, budget,
             Config.ShowCurrentLessonOnlyOnClass, Config.HideFinishedClass, Config.ShowTimeDetails, Config.CountdownSeconds);
         if (_state == "day" && _current == cur && _currentIsBreak == isBreak && _next == day.Next && options == _viewOptions &&
@@ -156,14 +191,17 @@ public sealed class ScheduleWidget : WidgetBase
 
     private void ShowPlaceholder(string state)
     {
-        if (_state == state && _viewOptions.Font == Config.FontScale) return;
+        var placeholder = (Config.ShowPlaceholderOnEmptyClassPlan, state == "finished" ? Config.PlaceholderTextAllClassEnded : Config.PlaceholderTextNoClass);
+        if (_state == state && _viewOptions.Font == Config.FontScale && _placeholder == placeholder) return;
+        _placeholder = placeholder;
         _state = state;
         _lastSlots = null;
         _viewOptions.Font = Config.FontScale;
         ClearCurrent();
         CurrentProgress = null;
         _root.Children.Clear();
-        _root.Children.Add(state == "import" ? BuildImportHint() : BuildEmptyHint());
+        if (state == "import") _root.Children.Add(BuildImportHint());
+        else if (_placeholder.Enabled && !string.IsNullOrEmpty(_placeholder.Text)) _root.Children.Add(BuildEmptyHint());
     }
 
     private void FitToViewport(IReadOnlyList<CourseSlot> slots, CourseSlot? next, double available)
@@ -173,7 +211,7 @@ public sealed class ScheduleWidget : WidgetBase
         if (width <= available) return;
 
         var more = new Button { Content = "…", Padding = new Thickness(5, 0), MinWidth = 24, Height = 25, VerticalAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(more, "查看今天的全部课程");
+        ToolTip.SetTip(more, _state == "tomorrow" ? "查看明天的全部课程" : "查看今天的全部课程");
         var flyout = new MenuFlyout();
         foreach (var slot in slots)
         {
@@ -221,7 +259,7 @@ public sealed class ScheduleWidget : WidgetBase
     private Control BuildEmptyHint()
     {
         var pill = Pill(
-            Text("今天没有课程", Size(13.5), White(0.55)),
+            Text(_placeholder.Text ?? "", Size(13.5), White(0.55)),
             padding: 12,
             margin: new Thickness(0, 0, WidgetGap, 0));
 
@@ -266,19 +304,18 @@ public sealed class ScheduleWidget : WidgetBase
         UpdateProgressFill();
 
         var left = LeftOf(_currentEnd, now);
-        var text = "-" + FormatClock(left);
-        var showPill = Config.ShowTimeDetails && Config.CountdownSeconds > 0 && left >= TimeSpan.Zero && left.TotalSeconds <= Config.CountdownSeconds;
+        var showPill = ShowCountdown(left);
 
         if (_timeText is not null)
         {
-            _timeText.Text = text;
             _timeText.IsVisible = Config.ShowTimeDetails && !showPill;
+            if (_timeText.IsVisible) _timeText.Text = Detail(_currentStart, _currentEnd, left);
         }
 
         if (_countdownPill is not null && _pillText is not null)
         {
             _countdownPill.IsVisible = showPill;
-            _pillText.Text = text;
+            if (showPill) _pillText.Text = Countdown(left);
         }
     }
 
@@ -299,7 +336,7 @@ public sealed class ScheduleWidget : WidgetBase
         var text = Text(
             slot.DisplayName,
             Size(14.5),
-            White(0.92),
+            _state == "day" && _changes?.Contains(slot.Start) == true ? CiPalette.WidgetAccentBrush() : White(0.92),
             FontWeight.Medium);
 
         var spacing = Math.Clamp(Config.ScheduleSpacing, 0.5, 2.0);
@@ -316,14 +353,14 @@ public sealed class ScheduleWidget : WidgetBase
     private (Control Control, TextBlock TimeText, Control Pill, TextBlock PillText, Border Track, Border Fill)
         BuildExpandedItem(string title, TimeSpan start, TimeSpan end, TimeSpan now, bool isBreak)
     {
-        var name = Text(title, Size(16.5), White(), FontWeight.Bold);
+        var name = Text(title, Size(16.5), !isBreak && _changes?.Contains(start) == true ? CiPalette.WidgetAccentBrush() : White(), FontWeight.Bold);
         name.MaxWidth = Size(190);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         ToolTip.SetTip(name, title);
         name.VerticalAlignment = VerticalAlignment.Center;
 
         var left = LeftOf(end, now);
-        var remaining = "-" + FormatClock(left);
+        var remaining = Detail(start, end, left);
 
         var time = Text(remaining, Size(CiSecondary), White());
         time.VerticalAlignment = VerticalAlignment.Center;
@@ -331,10 +368,10 @@ public sealed class ScheduleWidget : WidgetBase
         time.MinWidth = 46;
         time.Margin = new Thickness(4, 0, 0, 0);
 
-        var (pill, pillText) = BuildCountdownPill(remaining);
+        var (pill, pillText) = BuildCountdownPill(Countdown(left));
         pill.Margin = new Thickness(8, 0, 0, 0);
 
-        var showPill = Config.ShowTimeDetails && Config.CountdownSeconds > 0 && left >= TimeSpan.Zero && left.TotalSeconds <= Config.CountdownSeconds;
+        var showPill = ShowCountdown(left);
         time.IsVisible = Config.ShowTimeDetails && !showPill;
         pill.IsVisible = showPill;
 
@@ -423,6 +460,29 @@ public sealed class ScheduleWidget : WidgetBase
 
         var elapsed = now - start;
         return Math.Clamp(elapsed.TotalSeconds / total.TotalSeconds, 0, 1);
+    }
+
+    private bool ShowCountdown(TimeSpan left) => (Config.IsCountdownEnabled ?? Config.ShowTimeDetails) && Config.CountdownSeconds > 0 &&
+        left >= TimeSpan.Zero && left.TotalSeconds <= Config.CountdownSeconds;
+
+    private string Countdown(TimeSpan left) => Config.IsNonExactCountdownEnabled
+        ? "<" + Minutes(Math.Ceiling(Config.CountdownSeconds / 60d), "min") : "-" + FormatClock(left);
+
+    private static string Minutes(double value, string suffix = "m") => value >= 60
+        ? $"{(int)value / 60}h{(int)value % 60:00}m" : $"{value:0}{suffix}";
+
+    private string Detail(TimeSpan start, TimeSpan end, TimeSpan left)
+    {
+        var total = end - start;
+        return Config.ExtraInfoType switch
+        {
+            0 => $"{start:hh\\:mm}-{end:hh\\:mm}",
+            1 => $"{Minutes(Math.Floor((total - left).TotalMinutes))}/{Minutes(Math.Round(total.TotalMinutes))}",
+            2 => $"-{Minutes(Math.Ceiling(left.TotalMinutes))}/{Minutes(Math.Round(total.TotalMinutes))}",
+            3 when total > TimeSpan.Zero => $"{Math.Clamp(1 - left / total, 0, 1):P0}",
+            4 when left.TotalSeconds > Config.ExtraInfo4ShowSecondsSeconds => "-" + Minutes(Math.Ceiling(left.TotalMinutes), "min"),
+            _ => "-" + FormatClock(left)
+        };
     }
 
     private static string FormatClock(TimeSpan left)

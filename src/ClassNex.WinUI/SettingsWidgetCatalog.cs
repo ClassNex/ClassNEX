@@ -45,7 +45,9 @@ public sealed partial class NativeSettingsWindow
         var menu = new MenuFlyout();
         menu.Items.Add(WidgetMenuItem("WidgetOrderMode", _widgetListView ? "按行排列" : "顺序列表", () =>
         {
-            CommitInputs(); _widgetListView = !_widgetListView; RenderPage();
+            CommitInputs(); _widgetListView = !_widgetListView;
+            if (_widgetListView) { _widgetContainer = null; _contentTrail.Clear(); }
+            RenderPage();
         }));
         menu.Items.Add(WidgetMenuItem("EditDesktop", "在桌面上编辑…", () => { CommitInputs(); _bridge.Command(NativeSettingsKeys.EditOverlay); }));
         menu.Items.Add(new MenuFlyoutSeparator());
@@ -58,14 +60,14 @@ public sealed partial class NativeSettingsWindow
         _widgetSplitterStyle ??= (Style)XamlReader.Load("""
             <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Thumb">
                 <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
-                    <Grid Background="Transparent"><Border VerticalAlignment="Center" Height="2" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/></Grid>
+                    <Grid Background="Transparent"><Border VerticalAlignment="Center" Height="6" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/></Grid>
                 </ControlTemplate></Setter.Value></Setter>
             </Style>
             """);
         var grip = Target("WidgetSplitter", "调整布局预览高度", new Thumb
         {
             Height = 8, Style = _widgetSplitterStyle, IsTabStop = true, UseSystemFocusVisuals = true,
-            HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(-12, -3, -12, -3)
+            HorizontalAlignment = HorizontalAlignment.Stretch
         });
         AutomationProperties.SetHelpText(grip, "拖动或使用上下方向键调整预览高度。");
         void SetHeight(double height) => preview.Height = _widgetStripHeight = Math.Clamp(height, 43.2, 250);
@@ -85,42 +87,54 @@ public sealed partial class NativeSettingsWindow
         _body.Children.Add(grip);
     }
 
-    private void AddWidgetCatalog()
+    private void AddWidgetCatalog(Button filters)
     {
         var bar = new Grid { ColumnSpacing = 6 };
         bar.ColumnDefinitions.Add(new()); bar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         var search = Target("WidgetSearch", "搜索组件", new TextBox { PlaceholderText = "搜索组件", MinWidth = 0 });
         var category = Target("WidgetCategory", "分类", new ComboBox { ItemsSource = new[] { "全部", "内容", "容器" }, SelectedIndex = 0, MinWidth = 84 });
-        Grid.SetColumn(category, 1); bar.Children.Add(search); bar.Children.Add(category); _body.Children.Add(bar);
-        var tip = SettingCaption("拖动组件到上方的主界面行或选中的容器。");
+        Grid.SetColumn(category, 1); bar.Children.Add(search); bar.Children.Add(category);
+        bar.Width = 260; filters.Flyout = new Flyout { Content = bar };
+        var tip = SettingCaption("没有符合条件的组件。");
         _body.Children.Add(tip);
         var grid = Target("WidgetCatalog", "组件库", new Grid { HorizontalAlignment = HorizontalAlignment.Stretch });
+        var marks = new Dictionary<Button, Border>();
+        void Highlight(Button button, bool selected)
+        {
+            marks[button].Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            button.Background = selected ? WidgetBrush("SubtleFillColorSecondaryBrush") : _clearSurface;
+        }
         foreach (var entry in WidgetRegistry.CatalogTypes)
         {
             var button = Target("WidgetAdd_" + entry.Type, "拖动添加" + entry.DisplayName, new Button { Tag = entry });
             button.Style = ButtonStyle("SubtleButtonStyle");
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.VerticalContentAlignment = VerticalAlignment.Center;
-            button.Padding = new Thickness(0, 0, 8, 0); button.Height = 70; button.MinWidth = 0; button.CanDrag = true;
-            button.DragStarting += (_, args) => { button.Opacity = .55; args.AllowedOperations = DataPackageOperation.Copy; args.Data.SetData(WidgetTypeFormat, entry.Type); };
-            button.DropCompleted += (_, args) => { button.Opacity = 1; tip.Text = args.DropResult == DataPackageOperation.None ? "未添加。请拖到主界面行或容器内。" : "拖动组件到上方的主界面行或选中的容器。"; };
+            button.Padding = new Thickness(0, 0, 8, 0); button.Height = 66; button.Margin = new Thickness(2); button.MinWidth = 0; button.CanDrag = true;
+            void Select()
+            {
+                _catalogSelection = entry.Type;
+                foreach (var cell in marks.Keys) Highlight(cell, cell == button);
+            }
+            button.Click += (_, _) => Select();
+            button.DragStarting += (_, args) => { Select(); args.AllowedOperations = DataPackageOperation.Copy; args.Data.SetData(WidgetTypeFormat, entry.Type); };
             ToolTipService.SetToolTip(button, entry.Description);
-            var layout = new Grid { Height = 50 };
-            layout.ColumnDefinitions.Add(new() { Width = new GridLength(24) });
+            var layout = new Grid { Height = 52 };
+            layout.ColumnDefinitions.Add(new() { Width = new GridLength(16) });
             layout.ColumnDefinitions.Add(new() { Width = new GridLength(36) });
             layout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
             layout.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
-            var thumb = WidgetIcon("\uEE44", 16); thumb.Opacity = 0;
-            Grid.SetRowSpan(thumb, 2); layout.Children.Add(thumb);
-            button.PointerEntered += (_, _) => thumb.Opacity = .65;
-            button.PointerExited += (_, _) => thumb.Opacity = 0;
+            var mark = marks[button] = WidgetSelectionMark();
+            Grid.SetRowSpan(mark, 2); layout.Children.Add(mark); Highlight(button, _catalogSelection == entry.Type);
             var icon = WidgetIcon(entry.Glyph, 32); icon.Margin = new Thickness(0, -4, 4, 0);
             Grid.SetColumn(icon, 1); Grid.SetRowSpan(icon, 2); layout.Children.Add(icon);
-            var title = new TextBlock { Text = entry.DisplayName, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 1) };
+            var title = new TextBlock { Text = entry.DisplayName, FontSize = 14, LineHeight = 18, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 1) };
             Grid.SetColumn(title, 2); layout.Children.Add(title);
             var caption = new TextBlock { Text = entry.Description, Opacity = .75, FontSize = 12, TextWrapping = TextWrapping.Wrap,
-                MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Top };
+                LineHeight = 15, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, MaxLines = 2,
+                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Top };
             Grid.SetColumn(caption, 2); Grid.SetRow(caption, 1); layout.Children.Add(caption);
             button.Content = layout; grid.Children.Add(button);
         }
@@ -140,7 +154,7 @@ public sealed partial class NativeSettingsWindow
                 if (position % columns == 0) grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
                 Grid.SetColumn(cell, position % columns); Grid.SetRow(cell, position / columns); position++;
             }
-            tip.Text = position == 0 ? "没有符合条件的组件。" : "拖动组件到上方的主界面行或选中的容器。";
+            tip.Visibility = position == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         search.TextChanged += (_, _) => Arrange(grid.ActualWidth, true);
         category.SelectionChanged += (_, _) => Arrange(grid.ActualWidth, true);

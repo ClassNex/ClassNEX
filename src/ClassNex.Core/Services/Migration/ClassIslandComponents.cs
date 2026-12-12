@@ -132,7 +132,15 @@ public static partial class ClassIslandImporter
                     w.ShowCurrentLessonOnlyOnClass = options.Flag("ShowCurrentLessonOnlyOnClass"); w.HideFinishedClass = options.Flag("HideFinishedClass");
                     w.CountdownSeconds = options.Flag("IsCountdownEnabled", true) ? Math.Clamp(options.Int("CountdownSeconds", 60), 0, 86400) : 0;
                     w.ShowTimeDetails = options.Flag("ShowExtraInfoOnTimePoint", true);
-                    if (options.Flag("ShowTomorrowSchedules") || options.Int("ExtraInfoType") != 0) plan.Warn("课表组件的明日课表和扩展信息格式仍使用 ClassNEX 的展示方式。");
+                    w.ExtraInfoType = Math.Clamp(options.Int("ExtraInfoType"), 0, 5);
+                    w.ExtraInfo4ShowSecondsSeconds = Math.Clamp(options.Int("ExtraInfo4ShowSecondsSeconds"), 0, 86400);
+                    w.IsCountdownEnabled = options.Flag("IsCountdownEnabled", true);
+                    w.IsNonExactCountdownEnabled = options.Flag("IsNonExactCountdownEnabled");
+                    w.HighlightChangedClass = options.Flag("HighlightChangedClass");
+                    w.ShowPlaceholderOnEmptyClassPlan = options.Flag("ShowPlaceholderOnEmptyClassPlan", true);
+                    w.PlaceholderTextNoClass = options.Str("PlaceholderTextNoClass") ?? w.PlaceholderTextNoClass;
+                    w.PlaceholderTextAllClassEnded = options.Str("PlaceholderTextAllClassEnded") ?? w.PlaceholderTextAllClassEnded;
+                    w.TomorrowScheduleShowMode = Math.Clamp(options.Int("TomorrowScheduleShowMode", options.Flag("ShowTomorrowSchedules") ? 1 : 0), 0, 3);
                     break;
                 case "text":
                     w.Text = options.Str("TextContent") ?? "";

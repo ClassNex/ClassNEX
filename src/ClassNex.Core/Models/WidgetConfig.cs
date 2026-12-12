@@ -183,6 +183,24 @@ public sealed class WidgetConfig
     public int CountdownSeconds { get; set; } = 60;
     /// <summary>课表组件是否显示当前时间点的倒计时文字。</summary>
     public bool ShowTimeDetails { get; set; } = true;
+    /// <summary>附加信息：起止时刻、已过/时长、剩余/时长、进度、剩余、精确倒计时。旧布局保留精确倒计时。</summary>
+    public int ExtraInfoType { get; set; } = 5;
+    /// <summary>剩余不足此秒数时将分钟显示切换成秒。</summary>
+    public int ExtraInfo4ShowSecondsSeconds { get; set; }
+    /// <summary>独立控制结束倒计时；旧布局未配置时沿用附加信息开关。</summary>
+    public bool? IsCountdownEnabled { get; set; }
+    /// <summary>使用提前时长作为倒计时上限，不显示实时秒数。</summary>
+    public bool IsNonExactCountdownEnabled { get; set; }
+    /// <summary>对比基础课表标出临时换课的科目。</summary>
+    public bool HighlightChangedClass { get; set; }
+    /// <summary>没有可显示的课程时使用自定义提示。</summary>
+    public bool ShowPlaceholderOnEmptyClassPlan { get; set; } = true;
+    /// <summary>当天未安排课程时的提示。</summary>
+    public string PlaceholderTextNoClass { get; set; } = "今天没有课程";
+    /// <summary>当天课程已全部隐藏时的提示。</summary>
+    public string PlaceholderTextAllClassEnded { get; set; } = "今日课程已全部结束。";
+    /// <summary>明日课表：不显示、放学后、总是、当前无展示课程时。</summary>
+    public int TomorrowScheduleShowMode { get; set; }
     /// <summary>直接显示导入的静态文本，不展开 ClassNEX 占位符。</summary>
     public bool ImportedLiteralText { get; set; }
 }

@@ -69,12 +69,12 @@ internal sealed partial class NativeDesktop
                 await Act("switch-preset-with-field-and-slider-pending", () =>
                 {
                     var field = Need<TextBox>(Page, "WidgetText"); field.Focus(FocusState.Keyboard); field.Text = "尚未失焦的通知";
-                    Need<Slider>(Page, "WidgetFontScale").Value = 1.55;
+                    Need<Slider>(Page, "WidgetFontScale").Value = 22;
                     Selection().SelectedItem = copy;
                 });
                 await Check("preset-copy-loads-original-values", () => Selected(copy) && SettingsService.Load().Widgets is [{ Text: "初始通知", FontScale: 1 }] && Need<TextBox>(Page, "WidgetText").Text == "初始通知", 4000);
                 await Act("return-to-edited-preset", () => Selection().SelectedItem = original);
-                await Check("switching-preset-flushes-both-field-and-slider", () => Selected(original) && SettingsService.Load().Widgets is [{ Text: "尚未失焦的通知" } w] && Math.Abs(w.FontScale - 1.55) < .001 && Need<TextBox>(Page, "WidgetText").Text == w.Text, 4000);
+                await Check("switching-preset-flushes-both-field-and-slider", () => Selected(original) && SettingsService.Load().Widgets is [{ Text: "尚未失焦的通知" } w] && Math.Abs(w.FontScale * 14.5 - 22) < .001 && Need<TextBox>(Page, "WidgetText").Text == w.Text, 4000);
                 await Open("New", "new-preset");
                 await Act("type-new-preset-name", () => Name().Text = fresh);
                 await Answer(true, "create-new-preset");

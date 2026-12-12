@@ -16,6 +16,11 @@ public sealed record WidgetPresentation(double? Width = null, double? MinWidth =
 {
     /// <summary>临时关闭底色时仍保留颜色、透明度和圆角。</summary>
     public bool BackgroundEnabled { get; init; } = true;
+    /// <summary>独立控制背景透明度；旧方案未设置时沿用原有背景开关。</summary>
+    public bool? BackgroundOpacityEnabled { get; init; }
+    /// <summary>当前生效的透明度；未覆盖时沿用课堂底色的透明度。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double? EffectiveBackgroundOpacity => (BackgroundOpacityEnabled ?? BackgroundEnabled) ? BackgroundOpacity : null;
     /// <summary>覆盖全局字体的组件级参数。</summary>
     public ClassroomFont? Font { get; init; }
     /// <summary>匹配时隐藏，Always 表示不使用隐藏规则。</summary>

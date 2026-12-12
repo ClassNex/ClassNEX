@@ -15,7 +15,7 @@ public sealed partial class NativeSettingsWindow
         var selector = Target("WidgetPresetSelection", "配置方案", new ComboBox { Header = "配置方案", MinWidth = 150, MaxWidth = 300, PlaceholderText = "暂不可用" });
         var menu = new MenuFlyout();
         selector.ContextFlyout = menu;
-        var header = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
+        var header = new Grid { ColumnSpacing = 12, MaxWidth = 960, Margin = new Thickness(12, 0, 12, 0) };
         header.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         header.RowDefinitions.Add(new() { Height = GridLength.Auto }); header.RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -149,7 +149,7 @@ public sealed partial class NativeSettingsWindow
             try { _bridge.SaveSettings(); }
             catch { settings.Widgets = previous; throw; }
             _widgetIndex = 0; _selectedRoot = null; _widgetSelected = widgets.Count > 0; _widgetLibrary = !_widgetSelected;
-            _widgetAdvanced = false; _contentTrail.Clear(); installed = true;
+            _widgetAdvanced = false; _widgetContainer = null; _contentTrail.Clear(); installed = true;
         }
         try
         {

@@ -158,8 +158,9 @@ public abstract class WidgetBase
         wrapper.Margin = style.Margin is [var l, var t, var r, var b] ? new Thickness(Limit(l, -160, 512), Limit(t, -160, 512), Limit(r, -160, 512), Limit(b, -160, 512)) : default;
         wrapper.Padding = split ? new Thickness(8, 2) : default;
         if (style.BackgroundEnabled && style.Background is { } text && Color.TryParse(text, out var color))
-            wrapper.Background = new SolidColorBrush(color, Limit(style.BackgroundOpacity ?? _surfaceOpacity, 0, 1));
-        else if (style.BackgroundEnabled && (style.BackgroundOpacity.HasValue || split)) wrapper.Background = CiPalette.WithOpacity(CiPalette.IslandSurfaceBrush(), Limit(style.BackgroundOpacity ?? _surfaceOpacity, 0, 1));
+            wrapper.Background = new SolidColorBrush(color, Limit(style.EffectiveBackgroundOpacity ?? _surfaceOpacity, 0, 1));
+        else if (style.EffectiveBackgroundOpacity.HasValue || split && style.BackgroundEnabled)
+            wrapper.Background = CiPalette.WithOpacity(CiPalette.IslandSurfaceBrush(), Limit(style.EffectiveBackgroundOpacity ?? _surfaceOpacity, 0, 1));
         else wrapper.Background = null;
         wrapper.CornerRadius = new CornerRadius(Limit(style.CornerRadius ?? (split ? _radius ?? CiPalette.IslandCornerRadius : 0), 0, 512));
     }

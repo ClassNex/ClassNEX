@@ -23,24 +23,45 @@ internal sealed partial class NativeDesktop
             Ac.Border? Surface() => classroom.GetVisualDescendants().OfType<Ac.Border>().FirstOrDefault(b => ReferenceEquals(b.Tag, clock));
             await Act("open-advanced-instance-tab", () => { var tabs = Need<Wu.SelectorBar>(Page, "WidgetLibrary"); tabs.SelectedItem = tabs.Items[2]; });
             await Check("advanced-tab-mounts-instance-appearance", () => Find<Wu.Expander>(Page, "WidgetAppearance") is { IsLoaded: true }, 4000);
-            await Act("open-selected-widget-appearance", () => { var panel = Need<Wu.Expander>(Page, "WidgetAppearance"); panel.IsExpanded = true; panel.StartBringIntoView(); });
-            await Check("widget-appearance-is-optional", () => Find<Wu.NumberBox>(Page, "WidgetWidth") is { } width && Shown(width) && double.IsNaN(width.Value) && Surface() == null, 4000);
+            await Snapshot("native-widget-advanced.png", () => Settings.Content, true);
+            void Toggle(string id) => new ToggleSwitchAutomationPeer(Need<Wu.ToggleSwitch>(Page, id)).Toggle();
+            await Act("open-selected-widget-appearance", () => Need<Wu.ToggleSwitch>(Page, "WidgetWidthEnabled").StartBringIntoView());
+            await Check("widget-appearance-is-optional", () => Find<Wu.ToggleSwitch>(Page, "WidgetWidthEnabled") is { IsOn: false } enable && Shown(enable) &&
+                Find<Wu.NumberBox>(Page, "WidgetWidth") is { Visibility: Microsoft.UI.Xaml.Visibility.Collapsed } && Surface() == null, 4000);
+            await Act("enable-width-and-margin", () => { Toggle("WidgetWidthEnabled"); Toggle("WidgetMarginEnabled"); });
+            await Check("width-and-margin-inputs-visible", () => Find<Wu.NumberBox>(Page, "WidgetWidth") is { Visibility: Microsoft.UI.Xaml.Visibility.Visible } &&
+                Find<Wu.Expander>(Page, "WidgetMarginEnabledOptions") is { IsExpanded: true } && Find<Wu.NumberBox>(Page, "WidgetMarginLeft") is { IsLoaded: true }, 4000);
             await Act("adjust-only-the-clock-surface", () => { Need<Wu.NumberBox>(Page, "WidgetWidth").Value = 160; Need<Wu.NumberBox>(Page, "WidgetMarginLeft").Value = 9;
-                Need<Wu.ComboBox>(Page, "WidgetAlign").SelectedIndex = 3; Need<Wu.Slider>(Page, "WidgetOpacity").Value = .68; });
+                new ButtonAutomationPeer(Need<Wu.Button>(Page, "WidgetAlign_right")).Invoke(); Need<Wu.Slider>(Page, "WidgetOpacity").Value = .68; });
             await Check("widget-width-margin-alignment-opacity-reach-live-classroom", () => Surface() is { Width: 160, Margin.Left: 9, Child: { HorizontalAlignment: Avalonia.Layout.HorizontalAlignment.Right } } surface &&
                 Math.Abs(surface.Opacity - .68) < .001 && SettingsService.Load().Widgets.Last().Presentation is { Width: 160, Margin: [9, 0, 0, 0], Alignment: "right", Opacity: .68 } && first.Presentation == null, 5000);
             var child = await Ui(() => Surface()!.Child);
-            await Act("modify-surface-without-replacing-clock", () => { Need<Wu.NumberBox>(Page, "WidgetBackgroundOpacity").Value = 45; Need<Wu.NumberBox>(Page, "WidgetRadius").Value = 10; });
+            await Snapshot("native-widget-alignment.png", () => Settings.Content, true);
+            await Act("enable-background-and-radius", () => { Toggle("WidgetBackgroundOpacityEnabled"); Toggle("WidgetRadiusEnabled"); });
+            await Check("background-and-radius-editable", () => Find<Wu.Slider>(Page, "WidgetRadius") is { Visibility: Microsoft.UI.Xaml.Visibility.Visible } &&
+                Find<Wu.Slider>(Page, "WidgetBackgroundOpacity") is { Visibility: Microsoft.UI.Xaml.Visibility.Visible }, 4000);
+            await Act("modify-surface-without-replacing-clock", () => { Need<Wu.Slider>(Page, "WidgetBackgroundOpacity").Value = .45; Need<Wu.Slider>(Page, "WidgetRadius").Value = 10; });
             await Check("widget-radius-and-background-update-without-recreating-clock", () => Surface() is { CornerRadius.TopLeft: 10, Background: not null } shell && ReferenceEquals(child, shell.Child) &&
                 SettingsService.Load().Widgets.Last().Presentation is { CornerRadius: 10, BackgroundOpacity: .45 }, 4000);
             await Snapshot("native-widget-appearance.png", () => Settings.Content, true);
+            await Act("disable-radius", () => Toggle("WidgetRadiusEnabled"));
+            await Check("radius-off-keeps-background", () => Surface() is { Background: not null } && SettingsService.Load().Widgets.Last().Presentation is { CornerRadius: null, BackgroundOpacity: .45 }, 4000);
+            await Act("restore-radius", () => Toggle("WidgetRadiusEnabled"));
+            await Check("radius-remembers-last-value", () => Surface()?.CornerRadius.TopLeft == 10, 4000);
+            await Act("open-clock-type", () => Toggle("WidgetFont"));
+            await Check("clock-type-editors-mounted", () => Find<Wu.NumberBox>(Page, "WidgetFontLarge") is { IsLoaded: true }, 4000);
             await Act("change-clock-large-type", () => Need<Wu.NumberBox>(Page, "WidgetFontLarge").Value = 26);
             await Check("clock-font-level-reaches-live-widget-and-disk", () => Surface()?.Child is Ac.TextBlock { FontSize: 26 } &&
                 SettingsService.Load().Widgets.Last().Presentation?.Font?.Large == 26 && first.Presentation == null, 4000);
             await Act("restore-clock-type-only", () => new ButtonAutomationPeer(Need<Wu.Button>(Page, "WidgetFontReset")).Invoke());
             await Check("clock-type-reset-preserves-width", () => Surface() is { Width: 160, Child: Ac.TextBlock { FontSize: 20 } }, 4000);
             child = await Ui(() => Surface()!.Child);
-            await Act("turn-off-instance-background", () => new ToggleSwitchAutomationPeer(Need<Wu.ToggleSwitch>(Page, "WidgetUseBackground")).Toggle());
+            await Check("opacity-does-not-enable-color", () => Find<Wu.ToggleSwitch>(Page, "WidgetUseBackground") is { IsOn: false }, 4000);
+            await Act("turn-on-instance-background", () => Toggle("WidgetUseBackground"));
+            await Check("color-keeps-background-opacity", () => SettingsService.Load().Widgets.Last().Presentation is { BackgroundEnabled: true, Background: not null, EffectiveBackgroundOpacity: .45 }, 4000);
+            await Act("turn-off-instance-background", () => Toggle("WidgetUseBackground"));
+            await Check("opacity-still-applies-without-custom-color", () => Surface() is { Background: not null } && SettingsService.Load().Widgets.Last().Presentation is { BackgroundEnabled: false, EffectiveBackgroundOpacity: .45 }, 4000);
+            await Act("turn-off-instance-opacity", () => Toggle("WidgetBackgroundOpacityEnabled"));
             await Check("disabled-background-preserves-saved-opacity", () => Surface() is { Background: null } &&
                 SettingsService.Load().Widgets.Last().Presentation is { BackgroundEnabled: false, BackgroundOpacity: .45 }, 4000);
             await Act("restore-clock-surface", () => new ButtonAutomationPeer(Need<Wu.Button>(Page, "WidgetAppearanceReset")).Invoke());

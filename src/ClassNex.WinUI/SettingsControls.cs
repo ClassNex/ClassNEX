@@ -89,7 +89,7 @@ public sealed partial class NativeSettingsWindow
             Grid.SetColumnSpan(action, small ? 2 : 1);
             if (field)
             {
-                action.Width = small ? double.NaN : 248;
+                action.Width = small ? double.NaN : id == "WidgetText" ? 200 : 248;
                 action.HorizontalAlignment = small ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
             }
         }
@@ -115,13 +115,33 @@ public sealed partial class NativeSettingsWindow
             e.Handled = true;
         };
         var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        group.Children.Add(state);
-        group.Children.Add(toggle);
+        var switchFirst = id.StartsWith("Widget", StringComparison.Ordinal);
+        group.Children.Add(switchFirst ? toggle : state);
+        group.Children.Add(switchFirst ? state : toggle);
         return group;
     }
 
-    private void Row(string title, string detail, FrameworkElement editor) =>
-        _body.Children.Add(MakeSettingRow(title, detail, editor, _currentExpander is null));
+    private void Row(string title, string detail, FrameworkElement editor)
+    {
+        var row = MakeSettingRow(title, detail, editor, _currentExpander is null);
+        if (CurrentPageKey == "widget-layout" && _currentExpander == null)
+        {
+            var label = (StackPanel)row.Children[0];
+            var glyph = title switch
+            {
+                "文本内容" => "\uE510", "字体大小" or "组件字号" => "\uF273", "自定义字体颜色" => "\uEC54", "字体颜色" => "\uF22A",
+                "标记换课课程" => "\uE15F", "淡化上过的课程" or "不透明度" or "自定义背景不透明度" => "\uF37D",
+                "上课时仅显示当前课程" or "不显示已结束的课程" => "\uEFBF", "显示明天课表" => "\uE34A", "课程表文本间距" => "\uE0ED",
+                "固定宽度" => "\uEDA1", "对齐方式" => "\uE035", "自定义背景颜色" => "\uE523", "自定义背景圆角半径" => "\uF031",
+                _ => "\uE929"
+            };
+            label.Margin = new Thickness(40, 0, 0, 0);
+            var icon = WidgetIcon(glyph, 18);
+            icon.HorizontalAlignment = HorizontalAlignment.Left;
+            row.Children.Add(icon);
+        }
+        _body.Children.Add(row);
+    }
 
     private ToggleSwitch Switch(string id, string title, Func<AppSettings, bool> get, Action<AppSettings, bool> set, string detail = "")
     {
@@ -155,7 +175,8 @@ public sealed partial class NativeSettingsWindow
         value.TextAlignment = TextAlignment.Right;
         var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         group.Children.Add(slider);
-        group.Children.Add(value);
+        if (CurrentPageKey == "widget-layout") slider.Width = id switch { "WidgetSpacing" => 150, "WidgetOpacity" => 180, _ => 200 };
+        else group.Children.Add(value);
         _bindings.Add(s =>
         {
             var v = Math.Clamp(get(s), min, max);
@@ -168,18 +189,23 @@ public sealed partial class NativeSettingsWindow
             var v = Math.Round(args.NewValue, 4);
             value.Text = format(v);
             if (_refreshing) return;
-            var previous = _pendingSlider;
-            _pendingSlider = (slider, s => set(s, v));
-            if (previous is { } pending && pending.Owner != slider) Edit(pending.Update);
-            _sliderTimer ??= CreateSliderTimer();
-            _sliderTimer.Stop();
-            _sliderTimer.Start();
+            ScheduleSlider(slider, s => set(s, v));
         };
         Row(title, detail, group);
     }
 
     private (Slider Owner, Action<AppSettings> Update)? _pendingSlider;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _sliderTimer;
+
+    private void ScheduleSlider(Slider slider, Action<AppSettings> change)
+    {
+        var previous = _pendingSlider;
+        _pendingSlider = (slider, change);
+        if (previous is { } pending && pending.Owner != slider) Edit(pending.Update);
+        _sliderTimer ??= CreateSliderTimer();
+        _sliderTimer.Stop();
+        _sliderTimer.Start();
+    }
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateSliderTimer()
     {
@@ -214,7 +240,17 @@ public sealed partial class NativeSettingsWindow
             var v = (int)Math.Clamp(Math.Round(args.NewValue), min, max);
             if (get(_bridge.ReadSettings()) != v) Edit(s => set(s, v));
         };
-        Row(title, detail, box);
+        if (id == "WidgetExactSeconds")
+        {
+            var editor = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            box.Width = 96; editor.Children.Add(Text("当剩余时间不足")); editor.Children.Add(box); editor.Children.Add(Text("秒"));
+            Row(title, detail, editor);
+        }
+        else
+        {
+            if (id == "WidgetCountdownSeconds") { box.Width = 100; box.SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact; }
+            Row(title, detail, box);
+        }
     }
 
     private void Date(string id, string title, Func<AppSettings, DateTimeOffset?> get, Action<AppSettings, DateTimeOffset?> set)
