@@ -60,9 +60,9 @@ public partial class MainWindow : Window
     private string _hoverDebugCursor = "";
 #endif
 
-    private const double IslandContentMargin = 16;
+    internal const double IslandContentMargin = 16;
     private static double EffectiveCornerRadius(double fallback) => AppServices.Settings.OverlayCornerRadius is { } value && double.IsFinite(value) ? Math.Clamp(value, 0, 256) : fallback;
-    private static double ClassroomCornerRadius => EffectiveCornerRadius(CiPalette.IslandCornerRadius);
+    internal static double ClassroomCornerRadius => EffectiveCornerRadius(CiPalette.IslandCornerRadius);
     private static double ClassroomReminderRadius => EffectiveCornerRadius(CiPalette.CardCornerRadius);
 
     private readonly IImage? _defaultSplash;
@@ -89,7 +89,9 @@ public partial class MainWindow : Window
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) =>
         {
-            RefreshWidgets();
+            var now = AppServices.ClassroomNow;
+            RefreshWidgetsAt(now);
+            if (_editor is { IsVisible: true, WindowState: not WindowState.Minimized }) _editor.RefreshPreviews(now);
 #if DEBUG
             DumpLayoutIfRequested();
 #endif
@@ -151,7 +153,7 @@ public partial class MainWindow : Window
     private void UpdateRunningState()
     {
         _lastHoverPoint = null;
-        if (IsVisible && !_closed) _timer.Start(); else _timer.Stop();
+        if ((IsVisible || _editMode) && !_closed) _timer.Start(); else _timer.Stop();
         if (!_closed) ApplyClickThrough();
         if (IsVisible && !_closed && LinePanel.IsHitTestVisible && FadesOnHover)
             _hoverTimer.Start();
@@ -352,9 +354,7 @@ public partial class MainWindow : Window
         {
             var widget = _widgets[i];
             if (!widget.View.IsVisible) continue;
-            if (next?.Config.Row != widget.Config.Row) next = null;
-            if (widget is DateWidget date) date.HasFollowingItem = !vertical && next is not null and not DividerWidget;
-            else if (widget is ClockWidget clock) clock.View.Margin = !vertical && next != null ? new Thickness(0, 0, 6, 0) : default;
+            widget.SetFollowingWidget(!vertical && next?.Config.Row == widget.Config.Row ? next : null);
             next = widget;
         }
         _hasClassroomContent = next != null || _widgets.Count == 0;
@@ -374,6 +374,11 @@ public partial class MainWindow : Window
     }
 
     private void RefreshWidgets() => RefreshWidgetsAt(AppServices.ClassroomNow);
+
+    private double _singleScheduleWidth = 560;
+    internal double ScheduleWidthFor(int row) => _layoutRows.Count == 0 ? _singleScheduleWidth : WidthFor(_rowSizes.GetValueOrDefault(row));
+    private double WidthFor((double Others, int Schedules) size) =>
+        Math.Max(100, (AvailableIslandWidth - 2 * IslandContentMargin - size.Others) / Math.Max(size.Schedules, 1));
 
     internal void RefreshWidgetsAt(DateTime now)
     {
@@ -399,6 +404,7 @@ public partial class MainWindow : Window
                               widget is TextWidget && widget.Config.Text?.Contains("{countdown}", StringComparison.Ordinal) == true;
         }
 
+        _singleScheduleWidth = WidthFor(single);
         var ctx = new WidgetContext
         {
             Settings = AppServices.Settings,
@@ -406,9 +412,8 @@ public partial class MainWindow : Window
             Today = today,
             Now = now,
             CountdownText = needsCountdown ? AppServices.Time.GetCountdownText(today.Slots, now.TimeOfDay) : "",
-            ScheduleWidth = WidthFor(single),
+            ScheduleWidth = _singleScheduleWidth,
         };
-        double WidthFor((double Others, int Schedules) size) => Math.Max(100, (AvailableIslandWidth - 2 * IslandContentMargin - size.Others) / Math.Max(size.Schedules, 1));
 
         foreach (var widget in _widgets)
         {

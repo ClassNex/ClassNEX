@@ -21,7 +21,6 @@ public partial class WidgetCanvasWindow : Window
 {
     private static readonly FontFamily FluentIcons = new("avares://ClassNex/Assets/NotificationFonts/#FluentSystemIcons-Resizable");
     private readonly MainWindow _classroom;
-    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly ScaleTransform _sceneScale = new();
     private readonly List<(WidgetConfig Config, int Row, WidgetBase View)> _presenters = [];
     private readonly WidgetLayoutPresetStore _presets = new(Path.Combine(SettingsService.DataDirectory, "WidgetLayoutPresets.json"));
@@ -78,10 +77,8 @@ public partial class WidgetCanvasWindow : Window
         Viewport.PointerReleased += (_, e) => { if (e.Pointer == _panPointer) e.Pointer.Capture(null); };
         Interaction.GetBehaviors(Viewport).Add(new ManagedContextDropBehavior { Handler = new CanvasDropHandler(this) });
         Viewport.PointerCaptureLost += (_, e) => { if (e.Pointer == _panPointer) _panPointer = null; };
-        _clock.Tick += (_, _) => RefreshPreviews();
         ActualThemeVariantChanged += ThemeChanged;
         Activated += (_, _) => { if (!_closed) LoadPresetsLabel(); };
-        PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty && IsVisible) UpdateClock(); };
         NewLine.Content = IconText("\uE00D", "新主界面行");
         CloseDrawerButton.Content = Glyph("\uE671");
         SetToolbar(false);
@@ -97,13 +94,13 @@ public partial class WidgetCanvasWindow : Window
         AppServices.Schedule.ProfileChanged += ScheduleChanged;
         AppServices.TimeLayout.Changed += ScheduleChanged;
         LoadPresetsLabel();
-        RebuildLines(); ArrangeControls(); UpdateClock(); Viewport.Focus();
+        RebuildLines(); ArrangeControls(); Viewport.Focus();
     }
 
     protected override void OnClosed(EventArgs e)
     {
         FinishDrag(false);
-        _closed = true; _clock.Stop();
+        _closed = true;
         ManagedDragDropService.Instance.DragStarted -= DragStarted;
         ManagedDragDropService.Instance.DragEnded -= DragEnded;
         AppServices.SettingsChanged -= SettingsChanged;
@@ -115,7 +112,6 @@ public partial class WidgetCanvasWindow : Window
         base.OnClosed(e);
     }
 
-    private void UpdateClock() { if (!_closed && WindowState != WindowState.Minimized) _clock.Start(); else _clock.Stop(); }
     private void ThemeChanged(object? sender, EventArgs e) { _forceLayout = true; SettingsChanged(); }
     private void ScheduleChanged() => SettingsChanged();
     private void SettingsChanged()
@@ -128,27 +124,31 @@ public partial class WidgetCanvasWindow : Window
             if (_container != null && WidgetConfig.PathTo(AppServices.Settings.Widgets, _container).Length == 0) SetContainer(null);
             var configs = ActiveWidgets.Where(w => WidgetRegistry.Find(w.Type) != null);
             if (_forceLayout || _wasVertical != VerticalFlow || _presenters.Any(p => p.View.TypographyChanged) || !configs.Select(w => (w, w.Row)).SequenceEqual(_presenters.Select(p => (p.Config, p.Row)))) RebuildLines();
-            else { foreach (var p in _presenters) p.View.ApplyPresentation(true); RefreshPreviews(); }
+            else { foreach (var p in _presenters) p.View.ApplyPresentation(root: _container == null); RefreshPreviews(AppServices.ClassroomNow); }
             ApplyLineStyle();
             if (_properties != null && !ActiveWidgets.Contains(_properties)) CloseDrawer();
             PositionScene();
         }, DispatcherPriority.Loaded);
     }
 
-    private void RefreshPreviews()
+    internal void RefreshPreviews(DateTime now)
     {
-        var now = AppServices.ClassroomNow;
         var today = AppServices.Day.Read(now);
         var context = new WidgetContext { Now = now, Settings = AppServices.Settings, Profile = AppServices.Schedule.Profile,
             Today = today, CountdownText = AppServices.Time.GetCountdownText(today.Slots, now.TimeOfDay) };
-        foreach (var p in _presenters)
+        WidgetBase? next = null;
+        for (var i = _presenters.Count - 1; i >= 0; i--)
         {
+            var p = _presenters[i];
+            context.ScheduleWidth = _classroom.ScheduleWidthFor(p.Row);
             p.View.Refresh(context);
-            if (_cells.TryGetValue(p.Config, out var cell))
-            {
-                cell.Host.Opacity = p.Config.IsEnabled ? 1 : .55;
-                cell.Placeholder.IsVisible = !p.View.DisplayView.IsVisible || p.Config.Type == "text" && string.IsNullOrEmpty(p.Config.Text);
-            }
+            var cell = _cells[p.Config];
+            var enabled = p.Config.IsEnabled && context.Allows(p.Config);
+            cell.Host.Opacity = enabled ? 1 : .55;
+            cell.Placeholder.IsVisible = !p.View.DisplayView.IsVisible || p.Config.Type == "text" && string.IsNullOrEmpty(p.Config.Text);
+            if (_container != null) continue;
+            p.View.SetFollowingWidget(!VerticalFlow && next?.Config.Row == p.Row ? next : null);
+            if (enabled && p.View.View.IsVisible) next = p.View;
         }
     }
 

@@ -19,7 +19,7 @@ public partial class WidgetCanvasWindow
 {
     private sealed record Cell(Border Host, Panel Preview, TextBlock Placeholder, Border Commands);
     private readonly Dictionary<WidgetConfig, Cell> _cells = [];
-    private readonly SortedDictionary<int, (Grid Host, Button Add)> _rows = [];
+    private readonly SortedDictionary<int, (Grid Host, Border Background, StackPanel Body)> _rows = [];
     private readonly SortedSet<int> _emptyRows = [];
     private int LastRow() => _rows.Count == 0 ? 0 : _rows.Keys.Last();
     private int NextRow()
@@ -36,9 +36,12 @@ public partial class WidgetCanvasWindow
         Lines.Spacing = Math.Clamp(s.OverlayRowSpacing, 0, 80);
         foreach (var row in _rows.Values)
         {
-            var surface = row.Host.Children.OfType<Border>().Single(b => b.Child is StackPanel);
-            surface.Background = s.SplitOverlay ? Brushes.Transparent : CiPalette.WithOpacity(CiPalette.IslandSurfaceBrush(), Math.Clamp(s.BackgroundOpacity, 0, 1));
-            surface.CornerRadius = new CornerRadius(Math.Clamp(s.OverlayCornerRadius ?? CiPalette.IslandCornerRadius, 0, 256));
+            row.Body.Spacing = _container != null ? 12 : VerticalFlow ? Lines.Spacing : s.SplitOverlay ? 6 : 0;
+            row.Background.IsVisible = !s.SplitOverlay;
+            row.Background.Background = CiPalette.IslandSurfaceBrush();
+            row.Background.Opacity = Math.Clamp(s.BackgroundOpacity, 0, 1);
+            row.Background.CornerRadius = new CornerRadius(MainWindow.ClassroomCornerRadius);
+            row.Background.BoxShadow = CiPalette.IslandShadow();
         }
     }
     private void RebuildLines()
@@ -57,34 +60,35 @@ public partial class WidgetCanvasWindow
         if (order.Count == 0) order.Add(0);
         foreach (var row in order) Lines.Children.Add(BuildLine(row, configs[row]));
         if (_selected != null && !_cells.ContainsKey(_selected)) _selected = null;
-        Select(_selected); ApplyLineStyle(); RefreshPreviews();
+        Select(_selected); ApplyLineStyle(); RefreshPreviews(AppServices.ClassroomNow);
     }
 
     private Grid BuildLine(int index, IEnumerable<WidgetConfig> widgets)
     {
-        var line = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto"), MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Center, Tag = index };
+        var line = new Grid { ColumnDefinitions = new ColumnDefinitions("46,Auto,46"), MinHeight = CiPalette.IslandHeight, HorizontalAlignment = HorizontalAlignment.Center, Tag = index };
         var outline = new Rectangle { Stroke = Brush("ControlStrokeColorDefaultBrush", CiPalette.IslandBorderBrush()), StrokeThickness = 1.5, StrokeLineCap = PenLineCap.Round,
             StrokeJoin = PenLineJoin.Bevel, StrokeDashArray = [1, 1.5], Opacity = .75, IsHitTestVisible = false };
-        Grid.SetColumnSpan(outline, 2); line.Children.Add(outline);
-        var grip = new Border { Width = 18, Background = Brushes.Transparent, Child = Glyph("\uEE46", 18), Cursor = new Cursor(StandardCursorType.SizeNorthSouth), Tag = index, Focusable = true };
+        Grid.SetColumnSpan(outline, 3); line.Children.Add(outline);
+        var grip = new Border { Background = Brushes.Transparent, Child = Glyph("\uEE46", 18), Cursor = new Cursor(StandardCursorType.SizeNorthSouth), Tag = index, Focusable = true };
         AutomationProperties.SetName(grip, $"移动第 {_rows.Count + 1} 行"); ToolTip.SetTip(grip, "拖动以排列主界面行"); line.Children.Add(grip);
         if (_container == null) TrackDrag(grip, null, index);
         else grip.IsVisible = false;
-        var body = new StackPanel { Orientation = VerticalFlow ? Orientation.Vertical : Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Spacing = 0 };
-        var island = new Border { Background = CiPalette.WithOpacity(CiPalette.IslandSurfaceBrush(), Math.Clamp(AppServices.Settings.BackgroundOpacity, 0, 1)),
-            CornerRadius = new CornerRadius(AppServices.Settings.OverlayCornerRadius ?? 8), MinHeight = 40, Child = body, Padding = new Thickness(6, 0) };
+        var island = new Border { Name = "CanvasIslandBackground", IsHitTestVisible = false };
         Grid.SetColumn(island, 1); line.Children.Add(island);
+        var body = new StackPanel { Orientation = VerticalFlow ? Orientation.Vertical : Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(MainWindow.IslandContentMargin, 0) };
+        Grid.SetColumn(body, 1); line.Children.Add(body);
         foreach (var config in widgets)
         {
-            WidgetBase? view = config.Type switch { "date" => new CanvasDate { Config = config }, "schedule" => new CanvasSchedule { Config = config }, _ => WidgetFactory.Create(config) };
+            var view = WidgetFactory.Create(config);
             if (view == null) continue;
-            _presenters.Add((config, index, view)); view.ApplyPresentation(true);
+            _presenters.Add((config, index, view)); view.ApplyPresentation(root: _container == null);
             var cell = BuildCell(config, view); body.Children.Add(cell);
         }
-        var add = new Button { Content = Glyph("\uE00D", 20), Height = 32, MinWidth = 36, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var add = new Button { Content = Glyph("\uE00D", 20), Height = 32, Width = 36, Padding = default, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(add, "向此行添加组件"); ToolTip.SetTip(add, "添加组件");
-        add.Click += (_, _) => ShowLibrary(index, add); body.Children.Add(add);
-        _rows[index] = (line, add);
+        add.Click += (_, _) => ShowLibrary(index, add); Grid.SetColumn(add, 2); line.Children.Add(add);
+        _rows[index] = (line, island, body);
         if (_container == null && !widgets.Any())
         {
             var remove = new MenuItem { Header = "删除空行" }; remove.Click += (_, _) => { _emptyRows.Remove(index); RebuildLines(); };
@@ -96,10 +100,10 @@ public partial class WidgetCanvasWindow
     private Control BuildCell(WidgetConfig config, WidgetBase widget)
     {
         var title = WidgetRegistry.DisplayNameOf(config.Type);
-        var cell = new Grid { Margin = new Thickness(6, 0), VerticalAlignment = VerticalAlignment.Center, ClipToBounds = false };
+        var cell = new Grid { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = false };
         var fallback = new TextBlock { Text = title, Opacity = .65, FontSize = 16, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
         var preview = new Panel { IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Children = { widget.DisplayView, fallback } };
-        var handle = new Border { Tag = config, Child = preview, MinHeight = 40, MinWidth = 22, Focusable = true, Background = Brushes.Transparent, CornerRadius = new CornerRadius(4) };
+        var handle = new Border { Tag = config, Child = preview, MinHeight = VerticalFlow ? 0 : CiPalette.IslandHeight, MinWidth = 12, Focusable = true, Background = Brushes.Transparent, CornerRadius = new CornerRadius(4) };
         AutomationProperties.SetName(handle, "拖动" + title); cell.Children.Add(handle);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         Button Action(string glyph, string label, Action<Button> run)

@@ -91,6 +91,12 @@ public abstract class WidgetBase
     private bool _hasContent = true;
     internal bool AllowedInClassroom { get; private set; } = true;
 
+    internal void SetFollowingWidget(WidgetBase? next)
+    {
+        if (this is DateWidget date) date.HasFollowingItem = next is not null and not DividerWidget;
+        else if (this is ClockWidget) View.Margin = next != null ? new Thickness(0, 0, 6, 0) : default;
+    }
+
     internal bool SetClassroomVisibility(bool allowed)
     {
         if (AllowedInClassroom == allowed) return false;
