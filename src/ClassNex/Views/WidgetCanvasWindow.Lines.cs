@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using Avalonia.Xaml.Interactions.DragAndDrop;
 using ClassNex.Models;
 using ClassNex.Services;
 using ClassNex.Styles;
@@ -83,7 +84,7 @@ public partial class WidgetCanvasWindow
         var add = new Button { Content = Glyph("\uE00D", 20), Height = 32, MinWidth = 36, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(add, "向此行添加组件"); ToolTip.SetTip(add, "添加组件");
         add.Click += (_, _) => ShowLibrary(index, add); body.Children.Add(add);
-        _rows[index] = (line, add); WireDrop(line, () => (index, (WidgetConfig?)null, false));
+        _rows[index] = (line, add);
         if (_container == null && !widgets.Any())
         {
             var remove = new MenuItem { Header = "删除空行" }; remove.Click += (_, _) => { _emptyRows.Remove(index); RebuildLines(); };
@@ -132,7 +133,6 @@ public partial class WidgetCanvasWindow
             e.Handled = true;
         };
         handle.GotFocus += (_, _) => Select(config);
-        WireDrop(handle, () => (row, config, false));
         return cell;
     }
 
@@ -155,52 +155,54 @@ public partial class WidgetCanvasWindow
         Canvas.SetLeft(cell.Commands, Math.Clamp(anchor.X - cell.Commands.Bounds.Width / 2, 0, Math.Max(0, SelectionLayer.Bounds.Width - cell.Commands.Bounds.Width)));
         Canvas.SetTop(cell.Commands, Math.Max(0, anchor.Y - cell.Commands.Bounds.Height - 2));
     }
+    private sealed record CanvasItem(WidgetConfig? Component, int Row);
+
     private void TrackDrag(Border handle, WidgetConfig? config, int row)
     {
-        Point start = default; bool dragging = false;
         handle.PointerPressed += (_, e) =>
         {
-            if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
-            handle.Focus(); Select(config); start = e.GetPosition(Viewport); dragging = false; e.Pointer.Capture(handle); e.Handled = true;
+            if (ArmDrag(handle, new CanvasItem(config, row), e)) Select(config);
         };
-        handle.PointerMoved += (_, e) =>
+    }
+
+    private sealed class CanvasDropHandler(WidgetCanvasWindow editor) : DropHandlerBase
+    {
+        public override void Over(object? sender, DragEventArgs e, object? sourceContext, object? targetContext) =>
+            editor.RouteDrag(e, sourceContext, false);
+        public override void Drop(object? sender, DragEventArgs e, object? sourceContext, object? targetContext) =>
+            editor.RouteDrag(e, sourceContext, true);
+        public override void Leave(object? sender, RoutedEventArgs e) => editor.ClearDropHint();
+    }
+
+    private void RouteDrag(DragEventArgs e, object? source, bool drop)
+    {
+        if (drop && !_commitDrag) { e.DragEffects = DragDropEffects.None; return; }
+        var at = e.GetPosition(Viewport);
+        var catalog = source as WidgetTypeInfo;
+        var drag = source as CanvasItem;
+        if (catalog == null && drag == null) return;
+        var copy = catalog != null || ManagedDragDropService.Instance.Effects == DragDropEffects.Copy;
+        e.DragEffects = copy ? DragDropEffects.Copy : DragDropEffects.Move;
+        e.Handled = true;
+        ClearDropHint();
+        var item = drag?.Component;
+        var newRow = NewLine.IsVisible && Hit(NewLine, at);
+        var row = _rows.FirstOrDefault(pair => Hit(pair.Value.Host, at));
+        if (!newRow && row.Value.Host == null) { e.DragEffects = DragDropEffects.None; return; }
+        if (drag is { Component: null })
         {
-            if (e.Pointer.Captured != handle) return;
-            var delta = e.GetPosition(Viewport) - start;
-            if (!dragging && (Math.Abs(delta.X) > 3 || Math.Abs(delta.Y) > 3))
-            {
-                dragging = true; if (config != null) _cells[config].Commands.IsVisible = false; handle.Opacity = .5;
-            }
-            if (dragging && config != null)
-            {
-                _dragType = config.Type;
-                var point = e.GetPosition(Viewport);
-                var target = _cells.Values.FirstOrDefault(c => Hit(c.Host, point))?.Host;
-                ShowDropHint(point, target);
-            }
-            e.Handled = true;
-        };
-        handle.PointerCaptureLost += (_, _) => { ClearDropHint(); dragging = false; handle.Opacity = config?.IsEnabled == false ? .55 : 1; Select(_selected); };
-        handle.PointerReleased += (_, e) =>
-        {
-            if (e.Pointer.Captured != handle) return;
-            var didDrag = dragging; var at = e.GetPosition(Viewport); e.Pointer.Capture(null); e.Handled = true;
-            if (!didDrag) return;
-            if (NewLine.IsVisible && Hit(NewLine, at) && config != null) { MoveWidget(config, NextRow(), null, false); return; }
-            foreach (var (index, target) in _rows)
-            {
-                if (!Hit(target.Host, at)) continue;
-                if (config == null) { MoveRow(row, index); return; }
-                foreach (var (other, tile) in _cells)
-                {
-                    if ((_container == null && other.Row != index) || !Hit(tile.Host, at)) continue;
-                    var local = Viewport.TranslatePoint(at, tile.Host)!.Value;
-                    if (Inside(tile.Host, local)) { PutInside(config, other, false); return; }
-                    MoveWidget(config, index, other, After(tile.Host, local)); return;
-                }
-                MoveWidget(config, index, null, false); return;
-            }
-        };
+            if (drop && !newRow) MoveRow(drag.Row, row.Key);
+            return;
+        }
+        var target = newRow ? null : _cells.Values.FirstOrDefault(c => Hit(c.Host, at))?.Host;
+        if (!drop) { ShowDropHint(at, target ?? (Control?)(newRow ? NewLine : row.Value.Host)); return; }
+        var other = target?.Tag as WidgetConfig;
+        var local = target == null ? default : e.GetPosition(target);
+        if (other == item && target != null && Inside(target, local)) return;
+        var destination = newRow ? NextRow() : row.Key;
+        var moving = catalog != null ? new WidgetConfig { Type = catalog.Type } : copy ? item!.Copy() : item!;
+        if (target != null && other != null && Inside(target, local)) PutInside(moving, other, copy);
+        else Place(moving, destination, other, target != null && After(target, local), copy);
     }
     private bool Hit(Control target, Point at) => Viewport.TranslatePoint(at, target) is { } local && new Rect(target.Bounds.Size).Contains(local);
 
@@ -208,18 +210,9 @@ public partial class WidgetCanvasWindow
     private bool After(Control target, Point point) => VerticalFlow ? point.Y >= target.Bounds.Height / 2 : point.X >= target.Bounds.Width / 2;
     private bool Inside(Control target, Point point) => target.Tag is WidgetConfig config && WidgetRegistry.IsContainer(config.Type) &&
         (VerticalFlow ? point.Y / target.Bounds.Height : point.X / target.Bounds.Width) is >= .28 and <= .72;
-    private string? _dragType;
-    private void ClearDropHint()
-    {
-        Insertion.IsVisible = DragPreview.IsVisible = false;
-        DragPreview.Child = null; _dragType = null;
-    }
+    private void ClearDropHint() => Insertion.IsVisible = false;
     private void ShowDropHint(Point point, Control? target)
     {
-        if (_dragType == null) return;
-        DragPreview.Child ??= IconText(WidgetRegistry.GlyphOf(_dragType), WidgetRegistry.DisplayNameOf(_dragType));
-        DragPreview.IsVisible = true;
-        Canvas.SetLeft(DragPreview, point.X + 12); Canvas.SetTop(DragPreview, point.Y + 16);
         Insertion.IsVisible = target != null;
         if (target == null || target.TranslatePoint(default, Viewport) is not { } start || target.TranslatePoint(new Point(target.Bounds.Width, target.Bounds.Height), Viewport) is not { } end) return;
         var vertical = VerticalFlow;
@@ -233,26 +226,6 @@ public partial class WidgetCanvasWindow
         Insertion.Height = !vertical || inside ? end.Y - start.Y : 3;
     }
 
-    private void WireDrop(Control target, Func<(int Row, WidgetConfig? Before, bool After)> location)
-    {
-        DragDrop.SetAllowDrop(target, true);
-        target.AddHandler(DragDrop.DragOverEvent, (_, e) =>
-        {
-            if (WidgetLibraryPanel.ReadDragType(e) == null) return;
-            ShowDropHint(e.GetPosition(Viewport), target);
-            e.DragEffects = DragDropEffects.Copy; e.Handled = true;
-        });
-        target.AddHandler(DragDrop.DragLeaveEvent, (_, _) => Insertion.IsVisible = DragPreview.IsVisible = false);
-        target.AddHandler(DragDrop.DropEvent, (_, e) =>
-        {
-            if (WidgetLibraryPanel.ReadDragType(e) is not { } type) return;
-            var (row, other, after) = location();
-            if (other != null) after = After(target, e.GetPosition(target));
-            var accepted = other != null && Inside(target, e.GetPosition(target))
-                ? PutInside(new WidgetConfig { Type = type }, other, true) : AddWidget(type, row, other, after);
-            e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true;
-        });
-    }
     private void MoveRow(int from, int to)
     {
         if (from == to || !_rows.ContainsKey(from) || !_rows.ContainsKey(to)) return;
@@ -270,12 +243,6 @@ public partial class WidgetCanvasWindow
         SetContainer(destination, item);
         return true;
     }
-    private bool AddWidget(string type, int row, WidgetConfig? other, bool after)
-    {
-        var item = new WidgetConfig { Type = type, Row = row };
-        return Place(item, row, other, after, true);
-    }
-    private void MoveWidget(WidgetConfig item, int row, WidgetConfig? other, bool after) => Place(item, row, other, after, false);
     private bool Place(WidgetConfig item, int row, WidgetConfig? other, bool after, bool add)
     {
         var sorted = WidgetConfig.InDisplayOrder(AppServices.Settings.Widgets).ToList();

@@ -1,11 +1,9 @@
 using ClassNex.Models;
 using ClassNex.Services;
-using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace ClassNex.WinUI;
 
@@ -19,9 +17,6 @@ public sealed partial class NativeSettingsWindow
     private double _widgetStripHeight = 100;
     private WidgetConfig? _widgetContainer;
     private string? _catalogSelection;
-    private const string WidgetTypeFormat = "ClassNEX.WidgetType";
-    private const string InstanceFormat = "ClassNEX.WidgetInstance";
-    private WidgetConfig? _dragWidget;
     private WidgetConfig? _selectedRoot;
     private static WidgetConfig NewCatalogItem(string type) => type switch
     {
@@ -116,7 +111,7 @@ public sealed partial class NativeSettingsWindow
             else { _widgetSelected = false; _widgetLibrary = true; _contentTrail.Clear(); }
         }
         if (_widgetContainer != null && !WidgetTree(sorted).Contains(_widgetContainer)) _widgetContainer = null;
-        _dragWidget = null;
+
         var rows = sorted.Select(w => w.Row).Distinct().ToList();
         if (sorted.Count == 0) { _widgetLibrary = true; _widgetSelected = false; }
         var root = _widgetSelected ? sorted[_widgetIndex] : null;
@@ -135,6 +130,7 @@ public sealed partial class NativeSettingsWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             ContextFlyout = WidgetLayoutMenu()
         });
+        var drag = new WidgetDrag(page, viewport);
         _body.Children.Add(viewport);
         AddWidgetSplitter(viewport);
         void Add(string type, int row, int slot) => ChangeWidgetLayout(v =>
@@ -143,35 +139,17 @@ public sealed partial class NativeSettingsWindow
             _catalogSelection = type;
             _widgetIndex = _widgetSelected && _selectedRoot != null ? v.IndexOf(_selectedRoot) : slot;
         });
-        if (!_widgetListView) AddWidgetRows(master, sorted);
+        if (!_widgetListView) AddWidgetRows(master, sorted, drag);
         else
         {
-            var entries = new ObservableCollection<ListViewItem>(sorted.Select((w, i) => new ListViewItem
+            var entries = sorted.Select(w => new ListViewItem
             {
                 Content = (rows.Count > 1 ? $"第 {rows.IndexOf(w.Row) + 1} 行 · " : "") + WidgetRegistry.DisplayNameOf(w.Type) + (w.IsEnabled ? "" : "（已隐藏）"),
-                Tag = i,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
-            }));
-            var list = Target("WidgetSelection", "桌面组件顺序", new ListView { ItemsSource = entries, CanDragItems = true, CanReorderItems = true, AllowDrop = true, SelectedIndex = sorted.Count == 0 ? -1 : _widgetIndex, MinHeight = 54 });
-            bool dragging = false;
-            int dragIndex = -1;
-            list.DragItemsStarting += (_, e) => { dragging = true; dragIndex = e.Items.OfType<ListViewItem>().FirstOrDefault()?.Tag is int i ? i : list.SelectedIndex; };
-            list.DragItemsCompleted += (_, _) =>
-            {
-                dragging = false;
-                var indices = entries.Select(item => (int)item.Tag).ToArray();
-                if (indices.SequenceEqual(Enumerable.Range(0, sorted.Count))) return;
-                ChangeWidgetLayout(v =>
-                {
-                    if (!v.SequenceEqual(sorted) || v.Count != indices.Length) return;
-                    var destination = Array.IndexOf(indices, dragIndex);
-                    if (dragIndex >= 0 && destination >= 0) v[dragIndex].Row = v[destination].Row;
-                    var reordered = indices.Select(i => v[i]).ToList();
-                    _widgetIndex = Array.IndexOf(indices, _widgetIndex);
-                    v.Clear(); v.AddRange(reordered);
-                });
-            };
-            list.SelectionChanged += (_, _) => { if (!dragging && list.SelectedIndex >= 0 && (_widgetLibrary || list.SelectedIndex != _widgetIndex)) SelectWidget(list.SelectedIndex); };
+            }).ToList();
+            var list = Target("WidgetSelection", "桌面组件顺序", new ListView { ItemsSource = entries, SelectedIndex = sorted.Count == 0 ? -1 : _widgetIndex, MinHeight = 54 });
+            for (int i = 0; i < entries.Count; i++) drag.Source(entries[i], new(Item: sorted[i]));
+            list.SelectionChanged += (_, _) => { if (list.SelectedIndex >= 0 && (_widgetLibrary || list.SelectedIndex != _widgetIndex)) SelectWidget(list.SelectedIndex); };
             var listHost = new Grid();
             var marker = new Border
             {
@@ -182,12 +160,12 @@ public sealed partial class NativeSettingsWindow
                 Visibility = Visibility.Collapsed
             };
             listHost.Children.Add(list); listHost.Children.Add(marker);
-            (int Row, int Position, double Y) TargetSlot(DragEventArgs e)
+            (int Row, int Position, double Y) TargetSlot(Windows.Foundation.Point point)
             {
                 for (var i = 0; i < sorted.Count; ++i)
                 {
                     if (list.ContainerFromIndex(i) is not ListViewItem item) continue;
-                    var y = e.GetPosition(item).Y;
+                    var y = listHost.TransformToVisual(item).TransformPoint(point).Y;
                     if (y >= item.ActualHeight) continue;
                     var after = y >= item.ActualHeight / 2;
                     var top = item.TransformToVisual(listHost).TransformPoint(default).Y;
@@ -195,41 +173,21 @@ public sealed partial class NativeSettingsWindow
                 }
                 return (sorted.LastOrDefault()?.Row ?? 0, sorted.Count, sorted.Count == 0 ? 0 : list.ActualHeight);
             }
-            DataPackageOperation ExternalDrop(DragEventArgs e) => e.DataView.Contains(WidgetTypeFormat) ? DataPackageOperation.Copy :
-                !dragging && _dragWidget != null && e.DataView.Contains(InstanceFormat) ? DataPackageOperation.Move : DataPackageOperation.None;
-            list.DragOver += (_, e) =>
+            drag.Target(listHost, (data, point, drop) =>
             {
-                var operation = ExternalDrop(e);
-                if (operation == DataPackageOperation.None) return;
-                marker.Margin = new Thickness(0, Math.Clamp(TargetSlot(e).Y, 0, Math.Max(0, list.ActualHeight - 3)), 0, 0);
-                marker.Visibility = Visibility.Visible;
-                e.AcceptedOperation = operation; e.Handled = true;
-            };
-            list.DragLeave += (_, _) => marker.Visibility = Visibility.Collapsed;
-            list.Drop += async (_, e) =>
-            {
-                marker.Visibility = Visibility.Collapsed;
-                var operation = ExternalDrop(e);
-                if (operation == DataPackageOperation.None) return;
-                var (row, position, _) = TargetSlot(e);
-                e.AcceptedOperation = operation;
-                if (operation == DataPackageOperation.Move && _dragWidget is { } child)
+                var (row, position, y) = TargetSlot(point);
+                if (!drop)
                 {
-                    e.Handled = true;
-                    ChangeWidgetLayout(items =>
-                    {
-                        if (!items.SequenceEqual(sorted) || !WidgetDrop.Place(items, child, null, position, row)) return;
-                        _widgetIndex = items.IndexOf(child); _contentTrail.Clear(); _widgetLibrary = false; _widgetSelected = true; _widgetAdvanced = false;
-                    });
-                    return;
+                    marker.Margin = new Thickness(0, Math.Clamp(y, 0, Math.Max(0, list.ActualHeight - 3)), 0, 0);
+                    marker.Visibility = Visibility.Visible;
                 }
-                e.Handled = true; var deferral = e.GetDeferral();
-                try
+                else if (data.Type is { } type) Add(type, row, position);
+                else if (data.Item is { } child) ChangeWidgetLayout(items =>
                 {
-                    if (await e.DataView.GetDataAsync(WidgetTypeFormat) is string type && !_closed && list.IsLoaded) Add(type, row, position);
-                }
-                finally { deferral.Complete(); }
-            };
+                    if (!items.SequenceEqual(sorted) || !WidgetDrop.Place(items, child, null, position, row)) return;
+                    _widgetIndex = items.IndexOf(child); _contentTrail.Clear(); _widgetLibrary = false; _widgetSelected = true; _widgetAdvanced = false;
+                });
+            }, () => marker.Visibility = Visibility.Collapsed);
             master.Children.Add(listHost);
             list.Loaded += (_, _) =>
             {
@@ -246,7 +204,7 @@ public sealed partial class NativeSettingsWindow
             Tool("WidgetCopy", "创建副本", "\uE8C8", WidgetTree(sorted).Count() + WidgetTree(new[] { sorted[index] }).Count() <= WidgetConfig.MaxNodes, () => ChangeWidgetLayout(v => { v.Insert(index + 1, v[index].Copy()); _widgetIndex = index + 1; }));
             Tool("WidgetRemove", "移除组件", "\uE74D", true, () => ChangeWidgetLayout(v => v.RemoveAt(index)));
         }
-        if (_widgetContainer != null) AddChildStrip(sorted, _widgetContainer);
+        if (_widgetContainer != null) AddChildStrip(sorted, _widgetContainer, drag);
         var hasProperties = current != null && current.Type is not ("divider" or "group" or "stack");
         if (current == null || (!hasProperties && !_widgetAdvanced)) _widgetLibrary = true;
         var tabs = Target("WidgetLibrary", "组件库与设置", new SelectorBar { HorizontalAlignment = HorizontalAlignment.Left });
@@ -297,7 +255,7 @@ public sealed partial class NativeSettingsWindow
             content.ChangeView(null, 0, null, true);
             try
             {
-                if (_widgetLibrary || current == null) { AddWidgetCatalog(filters); return; }
+                if (_widgetLibrary || current == null) { AddWidgetCatalog(filters, drag); return; }
                 if (_widgetAdvanced) WidgetAppearance(_ => current);
                 else WidgetContents(current, WidgetProperties);
                 if (_widgetListView || _widgetAdvanced || current.Type != "text")

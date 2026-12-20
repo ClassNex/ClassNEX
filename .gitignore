@@ -39,6 +39,7 @@
 !/third_party/ClassIsland/LGPL-3.0.txt
 !/third_party/ClassIsland/Lucide-Feather-LICENSE.txt
 !/third_party/ClassIsland/NOTICE.md
+!/third_party/ClassIsland/Xaml.Behaviors-LICENSE.txt
 
 # Never stage local inputs or generated output inside product projects.
 [Bb]in/

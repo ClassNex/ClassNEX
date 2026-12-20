@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace ClassNex.WinUI;
 
@@ -12,7 +11,7 @@ public sealed partial class NativeSettingsWindow
 {
     private static Brush WidgetBrush(string key) => (Brush)Application.Current.Resources[key];
 
-    private void AddChildStrip(List<WidgetConfig> roots, WidgetConfig parent)
+    private void AddChildStrip(List<WidgetConfig> roots, WidgetConfig parent, WidgetDrag drag)
     {
         var path = WidgetConfig.PathTo(roots, parent);
         var panel = new Grid { Style = SettingSurface, Margin = new Thickness(12, 3, 12, 0) };
@@ -28,9 +27,9 @@ public sealed partial class NativeSettingsWindow
             if (_contentTrail.Count > 1) SelectWidget(path[0]); else RenderPage();
         });
         close.HorizontalAlignment = HorizontalAlignment.Right; panel.Children.Add(close);
-        var surface = Target("WidgetChildren", "容器中的组件", new Grid { AllowDrop = true, Background = _clearSurface, Height = 40 });
+        var surface = Target("WidgetChildren", "容器中的组件", new Grid { Background = _clearSurface, Height = 40 });
         Grid.SetRow(surface, 1); panel.Children.Add(surface);
-        BuildWidgetStrip(surface, roots, parent.Children?.ToArray() ?? [], parent, 0);
+        BuildWidgetStrip(drag, surface, roots, parent.Children?.ToArray() ?? [], parent, 0);
         _body.Children.Add(panel);
     }
 
@@ -44,8 +43,8 @@ public sealed partial class NativeSettingsWindow
         _widgetLibrary = true; _widgetAdvanced = false; RenderPage();
     }
 
-    private void BuildWidgetStrip(Grid surface, List<WidgetConfig> roots, WidgetConfig[] members, WidgetConfig? parent, int row,
-        string? rowFormat = null, Func<int?>? draggedRow = null, Action<int, bool>? moveRow = null)
+    private void BuildWidgetStrip(WidgetDrag drag, Grid surface, List<WidgetConfig> roots, WidgetConfig[] members, WidgetConfig? parent, int row,
+        Action<int, bool>? moveRow = null)
     {
         var strip = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
         var scroll = new ScrollViewer { Content = strip, HorizontalScrollMode = ScrollMode.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -59,74 +58,53 @@ public sealed partial class NativeSettingsWindow
         var start = parent == null && members.Length > 0 ? roots.IndexOf(members[0]) : 0;
         var selected = _widgetSelected ? _contentTrail.LastOrDefault() ?? _selectedRoot : null;
         for (int i = 0; i < members.Length; ++i)
-            strip.Children.Add(WidgetStripItem(roots, members[i], parent, start + i, members[i] == selected));
+            strip.Children.Add(WidgetStripItem(drag, roots, members[i], parent, start + i, members[i] == selected));
 
-        DataPackageOperation Operation(DragEventArgs e)
+        void Leave() => guide.Visibility = Visibility.Collapsed;
+        drag.Target(surface, (data, point, drop) =>
         {
-            if (rowFormat != null && draggedRow?.Invoke() != null && e.DataView.Contains(rowFormat)) return DataPackageOperation.Move;
-            if (e.DataView.Contains(WidgetTypeFormat)) return DataPackageOperation.Copy;
-            if (!e.DataView.Contains(InstanceFormat) || _dragWidget == null || parent != null && WidgetConfig.PathTo(roots, parent).Contains(_dragWidget)) return DataPackageOperation.None;
-            return DataPackageOperation.Move;
-        }
-        int Slot(DragEventArgs e)
-        {
-            int index = 0;
+            if (data.Row is int source)
+            {
+                if (moveRow == null) return;
+                bool below = point.Y >= surface.ActualHeight / 2;
+                if (drop) moveRow(source, below);
+                else
+                {
+                    guide.Width = surface.ActualWidth; guide.Height = 3;
+                    guide.Margin = new Thickness(0);
+                    guide.VerticalAlignment = below ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+                    guide.Visibility = Visibility.Visible;
+                }
+                return;
+            }
+            if (parent != null && data.Item != null && WidgetConfig.PathTo(roots, parent).Contains(data.Item)) return;
+            var index = 0;
+            var x = surface.ActualWidth / 2;
             foreach (var item in strip.Children.OfType<Grid>())
             {
-                if (e.GetPosition(item).X <= item.ActualWidth / 2) break;
+                x = item.TransformToVisual(surface).TransformPoint(default).X;
+                if (point.X <= x + item.ActualWidth / 2) break;
+                x += item.ActualWidth;
                 index++;
             }
-            return index;
-        }
-        surface.DragOver += (_, e) =>
-        {
-            var operation = Operation(e);
-            if (operation == DataPackageOperation.None) return;
-            var index = Slot(e);
-            var x = surface.ActualWidth / 2;
-            if (members.Length > 0)
+            if (!drop)
             {
-                var anchor = (Grid)strip.Children[Math.Min(index, members.Length - 1)];
-                x = anchor.TransformToVisual(surface).TransformPoint(default).X + (index == members.Length ? anchor.ActualWidth : 0);
+                guide.Width = 3; guide.Height = 30; guide.VerticalAlignment = VerticalAlignment.Center;
+                guide.Margin = new Thickness(Math.Clamp(x, 0, Math.Max(0, surface.ActualWidth - 3)), 0, 0, 0);
+                guide.Visibility = Visibility.Visible;
+                return;
             }
-            guide.Margin = new Thickness(Math.Clamp(x, 0, Math.Max(0, surface.ActualWidth - 3)), 0, 0, 0);
-            guide.Visibility = Visibility.Visible;
-            e.AcceptedOperation = operation; e.DragUIOverride.IsCaptionVisible = false; e.DragUIOverride.IsGlyphVisible = false; e.Handled = true;
-        };
-        surface.DragLeave += (_, _) => guide.Visibility = Visibility.Collapsed;
-        surface.Drop += async (_, e) =>
-        {
-            guide.Visibility = Visibility.Collapsed;
-            var operation = Operation(e);
-            if (operation == DataPackageOperation.None) return;
-            e.Handled = true;
-            if (rowFormat != null && draggedRow?.Invoke() is int source && e.DataView.Contains(rowFormat))
-            {
-                e.AcceptedOperation = operation; moveRow!(source, e.GetPosition(surface).Y >= surface.ActualHeight / 2); return;
-            }
-            var at = start + Slot(e); var moving = _dragWidget; var hold = e.GetDeferral();
-            try
-            {
-                var create = operation == DataPackageOperation.Copy;
-                if (create)
-                {
-                    if (await e.DataView.GetDataAsync(WidgetTypeFormat) is not string type || WidgetRegistry.Find(type) == null) return;
-                    moving = NewCatalogItem(type);
-                }
-                if (_closed || !surface.IsLoaded || moving == null || !WidgetConfig.InDisplayOrder(_bridge.ReadSettings().Widgets).SequenceEqual(roots)) return;
-                if (parent != null && !(parent.Children ?? []).SequenceEqual(members)) return;
-                CommitInputs();
-                if (!WidgetDrop.Place(roots, moving, parent, at, row, create)) return;
-                e.AcceptedOperation = operation;
-                if (create) _catalogSelection = moving.Type;
-                SaveWidgetTree(roots, selected);
-            }
-            catch (System.Runtime.InteropServices.COMException) { e.AcceptedOperation = DataPackageOperation.None; }
-            finally { hold.Complete(); }
-        };
+            if (_closed || !WidgetConfig.InDisplayOrder(_bridge.ReadSettings().Widgets).SequenceEqual(roots)) return;
+            if (parent != null && !(parent.Children ?? []).SequenceEqual(members)) return;
+            var moving = data.Type is { } type ? NewCatalogItem(type) : data.Item;
+            if (moving == null) return;
+            CommitInputs();
+            if (!WidgetDrop.Place(roots, moving, parent, start + index, row, data.Type != null)) return;
+            SaveWidgetTree(roots, selected);
+        }, Leave, inViewport: parent == null);
     }
 
-    private Grid WidgetStripItem(List<WidgetConfig> roots, WidgetConfig item, WidgetConfig? parent, int index, bool selected)
+    private Grid WidgetStripItem(WidgetDrag drag, List<WidgetConfig> roots, WidgetConfig item, WidgetConfig? parent, int index, bool selected)
     {
         var name = WidgetRegistry.DisplayNameOf(item.Type);
         var tile = new Grid { CornerRadius = new CornerRadius(4), Height = 36, Margin = new Thickness(2, 0, 2, 0),
@@ -137,7 +115,7 @@ public sealed partial class NativeSettingsWindow
         label.Children.Add(WidgetIcon(WidgetRegistry.GlyphOf(item.Type), 14)); label.Children.Add(Text(name));
         var chip = Target((parent == null ? "WidgetChip_" : "WidgetChild_") + index, name, new ToggleButton
         {
-            Content = label, CanDrag = true, IsChecked = selected, Background = _clearSurface, BorderThickness = new Thickness(0),
+            Content = label, IsChecked = selected, Background = _clearSurface, BorderThickness = new Thickness(0),
             MinWidth = 0, Height = 36, Padding = new Thickness(8, 0, selected ? 2 : 8, 0), Opacity = item.IsEnabled ? 1 : .55
         });
         chip.Resources["ToggleButtonBackgroundChecked"] = _clearSurface;
@@ -215,8 +193,7 @@ public sealed partial class NativeSettingsWindow
         _bindings.Add(_ => ToolTipService.SetToolTip(chip, item.Type == "text" && !string.IsNullOrWhiteSpace(item.Text) ? item.Text : name));
         chip.Checked += (_, _) => { if (Attached() && !selected) SelectWidget(item); };
         chip.Unchecked += (_, _) => { if (Attached() && selected) { chip.IsChecked = true; if (_widgetLibrary) SelectWidget(item); } };
-        chip.DragStarting += (_, e) => { _dragWidget = item; e.AllowedOperations = DataPackageOperation.Move; e.Data.SetData(InstanceFormat, item.Type); };
-        chip.DropCompleted += (_, _) => _dragWidget = null;
+        drag.Source(chip, new(Item: item));
         if (!selected) return tile;
         tile.Children.Add(WidgetSelectionMark());
         var more = WidgetIconButton("WidgetOptions_" + index, "更多选项…", "\uEBAC"); more.Flyout = menu; group.Children.Add(more);

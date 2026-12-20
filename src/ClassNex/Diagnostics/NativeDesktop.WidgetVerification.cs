@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -9,6 +10,11 @@ internal sealed partial class NativeDesktop
 {
     private sealed partial class NativeVerification
     {
+        private static bool DragSource(FrameworkElement element) => element.IsLoaded && !element.CanDrag &&
+            element.ManipulationMode == Microsoft.UI.Xaml.Input.ManipulationModes.None && AutomationProperties.GetHelpText(element).Contains("Esc");
+        private static bool DropTarget(FrameworkElement element) => element.IsLoaded && !element.AllowDrop &&
+            AutomationProperties.GetHelpText(element).Contains("插入组件");
+
         private async Task VerifyWidgetStrip()
         {
             void Toggle(string id) => new ToggleButtonAutomationPeer(Need<ToggleButton>(Page, id)).Toggle();
@@ -38,9 +44,9 @@ internal sealed partial class NativeDesktop
             await Act("select-stack", () => Toggle("WidgetChip_4"));
             await Check("selected-container-shows-children-action", () => Find<Button>(Page, "WidgetOpenChildren") is { } action && Shown(action), 4000);
             await Act("open-stack-children", () => Click("WidgetOpenChildren"));
-            await Check("container-has-child-strip-and-library", () => Find<Grid>(Page, "WidgetChildren") is { AllowDrop: true } &&
-                Find<ToggleButton>(Page, "WidgetChild_1") is { CanDrag: true } chip && Shown(chip) && Find<SelectorBar>(Page, "WidgetLibrary") is { Items.Count: 2 } &&
-                Find<Button>(Page, "WidgetAdd_divider") is { CanDrag: true } divider && Shown(divider), 4000);
+            await Check("container-has-child-strip-and-library", () => Find<Grid>(Page, "WidgetChildren") is { } children && DropTarget(children) &&
+                Find<ToggleButton>(Page, "WidgetChild_1") is { } chip && DragSource(chip) && Shown(chip) && Find<SelectorBar>(Page, "WidgetLibrary") is { Items.Count: 2 } &&
+                Find<Button>(Page, "WidgetAdd_divider") is { } divider && DragSource(divider) && Shown(divider), 4000);
             await Snapshot("native-widget-children.png", () => Settings.Content, true);
             await Act("select-nested-container", () => Toggle("WidgetChild_1"));
             await Check("nested-container-has-own-toolbar", () => Find<ToggleButton>(Page, "WidgetChild_1") is { IsChecked: true } && Find<Button>(Page, "WidgetOpenChildren") is { } open && Shown(open), 4000);
@@ -71,8 +77,8 @@ internal sealed partial class NativeDesktop
                 var depth = await Ui(() => Frame.BackStackDepth);
                 static Windows.Foundation.Point Origin(FrameworkElement target, UIElement relative) => target.TransformToVisual(relative).TransformPoint(default);
                 await Check("widgets-start-in-horizontal-desktop-order", () =>
-                    Find<ScrollViewer>(Page, "WidgetPreview") is { IsLoaded: true } && OrderMode().Text == "顺序列表" && Find<Grid>(Page, "WidgetStrip_0") is { AllowDrop: true } strip &&
-                    Find<ToggleButton>(Page, "WidgetChip_0") is { CanDrag: true, IsChecked: true } left && Find<ToggleButton>(Page, "WidgetChip_1") is { CanDrag: true } right &&
+                    Find<ScrollViewer>(Page, "WidgetPreview") is { IsLoaded: true } && OrderMode().Text == "顺序列表" && Find<Grid>(Page, "WidgetStrip_0") is { } strip && DropTarget(strip) &&
+                    Find<ToggleButton>(Page, "WidgetChip_0") is { IsChecked: true } left && DragSource(left) && Find<ToggleButton>(Page, "WidgetChip_1") is { } right && DragSource(right) &&
                     Shown(left) && Shown(right) && Math.Abs(Origin(left, strip).Y - Origin(right, strip).Y) <= 1 && Origin(left,strip).X + left.ActualWidth <= Origin(right,strip).X &&
                     Find<ComboBox>(Page, "WidgetPresetSelection") is { IsEnabled: true } presets && Shown(presets) && List() == null, 5000);
                 await Act("select-text-in-horizontal-strip", () => new ToggleButtonAutomationPeer(Need<ToggleButton>(Page, "WidgetChip_1")).Toggle());
@@ -89,7 +95,7 @@ internal sealed partial class NativeDesktop
                 await MoveLine("split-horizontal-row", "向下移动一行");
                 await Check("split-rows-persist", () => SettingsService.Load().Widgets is [{ Type: "clock", Row: 0 }, { Type: "text", Row: 1 }], 4000,
                     () => string.Join(" / ", AppServices.Settings.Widgets.Select(w => $"{w.Type}:{w.Row}")));
-                await Check("separate-rows-have-separate-visible-strips", () => Find<Grid>(Page, "WidgetStrip_0") is { } above && Find<Grid>(Page, "WidgetStrip_1") is { AllowDrop: true } below &&
+                await Check("separate-rows-have-separate-visible-strips", () => Find<Grid>(Page, "WidgetStrip_0") is { } above && Find<Grid>(Page, "WidgetStrip_1") is { } below && DropTarget(below) &&
                     Shown(above) && Shown(below) && Origin(above, Page).Y + above.ActualHeight <= Origin(below, Page).Y + .001 &&
                     SettingsService.Load().Widgets is [{ Type: "clock", Row: 0 }, { Type: "text", Row: 1 }], 4000);
                 await Snapshot("native-widget-rows.png", () => Settings.Content, true);
@@ -103,10 +109,10 @@ internal sealed partial class NativeDesktop
                 await Act("open-layout-context-menu", () => LayoutMenu().ShowAt(Need<ScrollViewer>(Page, "WidgetPreview")));
                 await Check("order-action-available", () => LayoutMenu().IsOpen && Shown(OrderMode()), 4000);
                 await Act("use-accessible-order-list", () => new MenuFlyoutItemAutomationPeer(OrderMode()).Invoke());
-                await Check("widget-list-and-selected-inspector", () => List() is { Items.Count: 2, SelectedIndex: 0, CanDragItems: true, CanReorderItems: true, AllowDrop: true } &&
+                await Check("widget-list-and-selected-inspector", () => List() is { Items.Count: 2, SelectedIndex: 0, CanDragItems: false } order && order.Items.OfType<ListViewItem>().All(DragSource) &&
                     Shown(List()!) && Find<Grid>(Page, "WidgetStrip_0") == null && Find<SelectorBar>(Page, "WidgetLibrary") is { Items.Count: 3 } && Find<ToggleSwitch>(Page, "WidgetSeconds") is { } seconds && Shown(seconds), 4000);
                 await Act("open-component-library", () => { var tabs = Need<SelectorBar>(Page, "WidgetLibrary"); tabs.SelectedItem = tabs.Items[0]; });
-                await Check("widget-library-has-drag", () => Find<Button>(Page, "WidgetAdd_text") is { IsEnabled: true, CanDrag: true } && Find<TextBox>(Page, "WidgetText") == null, 4000);
+                await Check("widget-library-has-drag", () => Find<Button>(Page, "WidgetAdd_text") is { IsEnabled: true } text && DragSource(text) && Find<TextBox>(Page, "WidgetText") == null, 4000);
                 await Act("click-does-not-insert", () => Click("WidgetAdd_text"));
                 await Check("click-keeps-layout", () => AppServices.Settings.Widgets.Count == 2, 4000);
                 await Act("inspect-new-blank-text", () => { AppServices.Widgets.Add("text"); Settings.SelectWidget(2); });

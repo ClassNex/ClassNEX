@@ -24,6 +24,8 @@ The overlay uses the unmodified `ProgressBarStyles.axaml` (blob `0831de01a997ecb
 
 ## Component layout and desktop editor (2026-11-29)
 
+Drag and drop (2026-12-20): The Avalonia canvas uses [Xaml.Behaviors 11.3.9.5](https://github.com/wieslawsoltes/Xaml.Behaviors/tree/afde52f8e459d82f06ce0edf83442ee56650ec92) by Wiesław Šoltés (MIT, see `Xaml.Behaviors-LICENSE.txt`). ClassNEX connects its pointer capture, in-window preview and cancellation to the library's managed drag service and drop target. The native WinUI settings window uses its own pointer routing and composition preview. Both editors use the ClassNEX layout model; neither loads ClassIsland assemblies.
+
 These ports use the same pinned ClassIsland revision and licenses as above. The originals and the ClassNEX adaptations are not interchangeable assemblies.
 
 | Original file(s) | ClassNEX adaptation |

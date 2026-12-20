@@ -8,7 +8,7 @@ public static class WidgetDrop
     /// <summary>验证来源、层级和容量后才修改布局。parent 为空表示主组件栏。</summary>
     public static bool Place(List<WidgetConfig> roots, WidgetConfig item, WidgetConfig? parent, int index, int row, bool create = false)
     {
-        if (!WidgetConfig.TryGetLayoutSize(roots, out var count) || parent != null && !WidgetRegistry.IsContainer(parent.Type)) return false;
+        if (!WidgetConfig.IsValidLayout(create ? [.. roots, item] : roots) || parent != null && !WidgetRegistry.IsContainer(parent.Type)) return false;
         List<WidgetConfig>? source = null;
         int level = parent == null ? 0 : -1;
         void Locate(List<WidgetConfig> list, int depth)
@@ -21,9 +21,11 @@ public static class WidgetDrop
             }
         }
         Locate(roots, 1);
-        if (level < 0 || create != (source == null) || create && (count >= WidgetConfig.MaxNodes || item.Children is { Count: > 0 } || !WidgetRegistry.CatalogTypes.Any(t => t.Type == item.Type))) return false;
+        if (level < 0 || create != (source == null)) return false;
         bool Fits(WidgetConfig current, int depth) => depth <= WidgetConfig.MaxDepth && current != parent &&
-            (current.Children == null || current.Children.All(child => Fits(child, depth + 1)));
+            (!create || WidgetRegistry.CatalogTypes.Any(t => t.Type == current.Type)) &&
+            (current.Children is not { Count: > 0 } || (!create || WidgetRegistry.IsContainer(current.Type)) &&
+                current.Children.All(child => Fits(child, depth + 1)));
         if (!Fits(item, level + 1)) return false;
         var destination = parent == null ? roots : parent.Children ?? [];
         if (index < 0 || index > destination.Count) return false;

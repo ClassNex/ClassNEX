@@ -9,8 +9,8 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}"/>
         </Style>
-        <Style Selector="TextBlock.libraryGrip"><Setter Property="IsVisible" Value="False"/></Style>
-        <Style Selector="ListBox.touch TextBlock.libraryGrip"><Setter Property="IsVisible" Value="True"/></Style>
+        <Style Selector="Border.grip"><Setter Property="IsVisible" Value="False"/></Style>
+        <Style Selector="ListBox.touch Border.grip"><Setter Property="IsVisible" Value="True"/></Style>
     </UserControl.Styles>
     <Grid RowDefinitions="*,Auto,Auto">
         <ListBox x:Name="Gallery" Background="Transparent" BorderThickness="0" Padding="0"
@@ -22,8 +22,9 @@
             <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="model:WidgetTypeInfo">
                     <Grid RowDefinitions="Auto,*" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,8" Height="50">
-                        <TextBlock Classes="libraryGrip" Grid.RowSpan="2" Width="24" VerticalAlignment="Center"
-                                   FontFamily="avares://ClassNex/Assets/NotificationFonts/#FluentSystemIcons-Resizable" FontSize="18" Opacity="0.8" Text="&#xee46;"/>
+                        <Border Grid.RowSpan="2" Width="24" Classes="grip" Background="Transparent">
+                            <TextBlock VerticalAlignment="Center" IsHitTestVisible="False" FontFamily="avares://ClassNex/Assets/NotificationFonts/#FluentSystemIcons-Resizable" FontSize="18" Opacity="0.8" Text="&#xee46;"/>
+                        </Border>
                         <TextBlock Grid.Column="1" Grid.RowSpan="2" Width="32" Height="32" FontSize="32"
                                    VerticalAlignment="Center" TextAlignment="Center" LineHeight="32" Margin="0,-4,4,0"
                                    FontFamily="avares://ClassNex/Assets/NotificationFonts/#FluentSystemIcons-Resizable" Text="{Binding Glyph}"/>

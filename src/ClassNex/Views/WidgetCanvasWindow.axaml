@@ -34,7 +34,7 @@
     <Button x:Name="ContainerBack" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,16" Click="LeaveContainer" AutomationProperties.Name="返回上一级容器"/>
     <Canvas IsHitTestVisible="False" ClipToBounds="True">
       <Border x:Name="Insertion" IsVisible="False" Background="{DynamicResource AccentFillColorDefaultBrush}" CornerRadius="2"/>
-      <Border x:Name="DragPreview" IsVisible="False" Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" CornerRadius="5" Padding="10,6" Opacity="0.76"/>
+      <Border x:Name="DragImage" IsVisible="False"/>
     </Canvas>
     <Border x:Name="OperateArea" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,64"
             Background="{DynamicResource CommandBarOverflowPresenterBackground}" CornerRadius="6" Padding="4"

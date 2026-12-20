@@ -8,6 +8,8 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Avalonia.Xaml.Interactions.DragAndDrop;
+using Avalonia.Xaml.Interactivity;
 using ClassNex.Models;
 using ClassNex.Services;
 using ClassNex.Styles;
@@ -58,6 +60,14 @@ public partial class WidgetCanvasWindow : Window
     {
         _classroom = classroom;
         InitializeComponent();
+        AddHandler(PointerMovedEvent, MoveDrag, RoutingStrategies.Tunnel, true);
+        AddHandler(PointerReleasedEvent, ReleaseDrag, RoutingStrategies.Tunnel, true);
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (_press == null || e.Key != Key.Escape) return;
+            FinishDrag(false); e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+        Deactivated += (_, _) => FinishDrag(false);
         Scene.RenderTransform = _sceneScale;
         Scene.SizeChanged += (_, _) => PositionScene();
         Scene.LayoutUpdated += (_, _) => PositionCommands();
@@ -66,14 +76,7 @@ public partial class WidgetCanvasWindow : Window
         Viewport.PointerPressed += PanPressed;
         Viewport.PointerMoved += PanMoved;
         Viewport.PointerReleased += (_, e) => { if (e.Pointer == _panPointer) e.Pointer.Capture(null); };
-        DragDrop.SetAllowDrop(Surface, true);
-        Surface.AddHandler(DragDrop.DragOverEvent, (_, e) =>
-        {
-            if (_dragType == null) return;
-            ShowDropHint(e.GetPosition(Viewport), null);
-            e.DragEffects = DragDropEffects.None;
-        });
-        Surface.AddHandler(DragDrop.DragLeaveEvent, (_, _) => Insertion.IsVisible = DragPreview.IsVisible = false);
+        Interaction.GetBehaviors(Viewport).Add(new ManagedContextDropBehavior { Handler = new CanvasDropHandler(this) });
         Viewport.PointerCaptureLost += (_, e) => { if (e.Pointer == _panPointer) _panPointer = null; };
         _clock.Tick += (_, _) => RefreshPreviews();
         ActualThemeVariantChanged += ThemeChanged;
@@ -82,12 +85,13 @@ public partial class WidgetCanvasWindow : Window
         NewLine.Content = IconText("\uE00D", "新主界面行");
         CloseDrawerButton.Content = Glyph("\uE671");
         SetToolbar(false);
-        WireDrop(NewLine, () => (NextRow(), (WidgetConfig?)null, false));
     }
 
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
+        ManagedDragDropService.Instance.DragStarted += DragStarted;
+        ManagedDragDropService.Instance.DragEnded += DragEnded;
         AppServices.SettingsChanged += SettingsChanged;
         AppServices.Widgets.Changed += SettingsChanged;
         AppServices.Schedule.ProfileChanged += ScheduleChanged;
@@ -98,7 +102,10 @@ public partial class WidgetCanvasWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        FinishDrag(false);
         _closed = true; _clock.Stop();
+        ManagedDragDropService.Instance.DragStarted -= DragStarted;
+        ManagedDragDropService.Instance.DragEnded -= DragEnded;
         AppServices.SettingsChanged -= SettingsChanged;
         AppServices.Widgets.Changed -= SettingsChanged;
         AppServices.Schedule.ProfileChanged -= ScheduleChanged;
@@ -179,7 +186,7 @@ public partial class WidgetCanvasWindow : Window
         _sceneScale.ScaleX = _sceneScale.ScaleY = scale;
         var size = Scene.Bounds.Size;
         Canvas.SetLeft(Scene, (Viewport.Bounds.Width - size.Width * scale) / 2 + _pan.X);
-        var available = Viewport.Bounds.Height - (MainDrawer.IsVisible ? MainDrawer.Height : 0);
+        var available = Viewport.Bounds.Height - (MainDrawer.IsVisible ? _restoreDrawer ? 40 : MainDrawer.Height : 0);
         Canvas.SetTop(Scene, (available - size.Height * scale) / 2 + _pan.Y);
     }
     private void ZoomWheel(object? sender, PointerWheelEventArgs e)
@@ -212,10 +219,28 @@ public partial class WidgetCanvasWindow : Window
     private void NewLineClick(object? s, RoutedEventArgs e) => ShowLibrary(NextRow(), NewLine);
     private void AppearanceClick(object? s, RoutedEventArgs e) => ShowAppearance();
     internal void ShowAppearance() => OpenDrawer("外观", new ScrollViewer { Content = _classroom.BuildQuickAppearance(CloseDrawer) }, AppearanceButton);
+    private bool _restoreDrawer;
+    private void DragStarted()
+    {
+        if (ManagedDragDropService.Instance.OriginTopLevel != this) return;
+        if (_selected != null && _cells.TryGetValue(_selected, out var cell)) cell.Commands.IsVisible = false;
+        if (!MainDrawer.IsVisible || _collapsed) return;
+        _restoreDrawer = true;
+        MainDrawer.RenderTransform = new TranslateTransform(0, Math.Max(0, MainDrawer.Bounds.Height - 40));
+        PositionScene();
+    }
+    private void DragEnded()
+    {
+        ClearDropHint();
+        Select(_selected);
+        if (!_restoreDrawer) return;
+        _restoreDrawer = false;
+        MainDrawer.RenderTransform = null;
+        SetDrawerState();
+    }
     private void ShowLibrary(int? row, Control source)
     {
         var library = new WidgetLibraryPanel();
-        library.DragStateChanged += type => { if (type == null) ClearDropHint(); else _dragType = type; };
         OpenDrawer(row.HasValue ? "组件库 · 拖到目标行" : "组件库", library, source);
     }
     private void OpenProperties(WidgetConfig config, Control source)

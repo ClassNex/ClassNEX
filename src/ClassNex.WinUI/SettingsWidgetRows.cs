@@ -3,18 +3,13 @@ using ClassNex.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace ClassNex.WinUI;
 
 public sealed partial class NativeSettingsWindow
 {
-    private void AddWidgetRows(StackPanel master, List<WidgetConfig> sorted)
+    private void AddWidgetRows(StackPanel master, List<WidgetConfig> sorted, WidgetDrag drag)
     {
-
-        const string rowFormat = "ClassNEX.WidgetRow";
-
-        int? draggedRow = null;
         var rows = sorted.Select(w => w.Row).Distinct().DefaultIfEmpty(0).ToArray();
         void MoveRow(int row, int target)
         {
@@ -37,7 +32,7 @@ public sealed partial class NativeSettingsWindow
             var lineIndex = line;
             var surface = Target("WidgetStrip_" + line, $"第 {line + 1} 行", new Grid
             {
-                Background = _clearSurface, AllowDrop = true, Height = 40
+                Background = _clearSurface, Height = 40
             });
             surface.ColumnDefinitions.Add(new() { Width = new GridLength(20) });
             surface.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
@@ -56,15 +51,14 @@ public sealed partial class NativeSettingsWindow
             var handle = Target("WidgetRowHandle_" + line, $"移动第 {line + 1} 行", new Button
             {
                 Style = ButtonStyle("SubtleButtonStyle"), Width = 20, MinWidth = 0, Height = 40, Padding = new Thickness(0),
-                CanDrag = true, Content = WidgetIcon("\uEE49", 14), Opacity = .75, Flyout = rowMenu
+                Content = WidgetIcon("\uEE49", 14), Opacity = .75, Flyout = rowMenu
             });
-            handle.DragStarting += (_, e) => { draggedRow = row; e.AllowedOperations = DataPackageOperation.Move; e.Data.SetData(rowFormat, "row"); };
-            handle.DropCompleted += (_, _) => draggedRow = null;
             surface.PointerEntered += (_, _) => surface.Background = WidgetBrush("SubtleFillColorSecondaryBrush");
             surface.PointerExited += (_, _) => surface.Background = _clearSurface;
+            drag.Source(handle, new(Row: row));
             surface.Children.Add(handle);
             var members = sorted.Where(w => w.Row == row).ToArray();
-            BuildWidgetStrip(surface, sorted, members, null, row, rowFormat, () => draggedRow, (sourceRow, below) =>
+            BuildWidgetStrip(drag, surface, sorted, members, null, row, (sourceRow, below) =>
             {
                 var position = lineIndex + (below ? 1 : 0);
                 MoveRow(sourceRow, position - (position > Array.IndexOf(rows, sourceRow) ? 1 : 0));

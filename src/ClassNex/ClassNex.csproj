@@ -59,6 +59,7 @@
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.3.12" />
     <PackageReference Include="AvaloniaFluentUI" Version="1.0.3" />
+    <PackageReference Include="Xaml.Behaviors" Version="11.3.9.5" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
     <PackageReference Include="System.Speech" Version="10.0.12" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />

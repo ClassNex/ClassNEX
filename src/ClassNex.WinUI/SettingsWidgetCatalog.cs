@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 
 namespace ClassNex.WinUI;
@@ -87,7 +86,7 @@ public sealed partial class NativeSettingsWindow
         _body.Children.Add(grip);
     }
 
-    private void AddWidgetCatalog(Button filters)
+    private void AddWidgetCatalog(Button filters, WidgetDrag drag)
     {
         var bar = new Grid { ColumnSpacing = 6 };
         bar.ColumnDefinitions.Add(new()); bar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -110,14 +109,14 @@ public sealed partial class NativeSettingsWindow
             button.Style = ButtonStyle("SubtleButtonStyle");
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.VerticalContentAlignment = VerticalAlignment.Center;
-            button.Padding = new Thickness(0, 0, 8, 0); button.Height = 66; button.Margin = new Thickness(2); button.MinWidth = 0; button.CanDrag = true;
+            button.Padding = new Thickness(0, 0, 8, 0); button.Height = 66; button.Margin = new Thickness(2); button.MinWidth = 0;
             void Select()
             {
                 _catalogSelection = entry.Type;
                 foreach (var cell in marks.Keys) Highlight(cell, cell == button);
             }
             button.Click += (_, _) => Select();
-            button.DragStarting += (_, args) => { Select(); args.AllowedOperations = DataPackageOperation.Copy; args.Data.SetData(WidgetTypeFormat, entry.Type); };
+            drag.Source(button, new(Type: entry.Type), Select);
             ToolTipService.SetToolTip(button, entry.Description);
             var layout = new Grid { Height = 52 };
             layout.ColumnDefinitions.Add(new() { Width = new GridLength(16) });
