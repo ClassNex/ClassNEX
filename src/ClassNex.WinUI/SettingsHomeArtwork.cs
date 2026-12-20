@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Windows.UI;
@@ -24,20 +25,20 @@ public sealed partial class NativeSettingsWindow
 
     private static Color SceneColor(uint rgb, byte alpha = 255) => Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
 
-    private static LinearGradientBrush Wash(Color start, Color end, bool horizontal = false) => new()
+    private static LinearGradientBrush Wash(Color start, Color end) => new()
     {
-        EndPoint = horizontal ? new Point(1, 0) : new Point(0, 1),
+        EndPoint = new Point(0, 1),
         GradientStops = { new GradientStop { Color = start }, new GradientStop { Color = end, Offset = 1 } }
     };
 
-    private static Grid Landscape(HomeScene scene, bool banner)
+    private static Grid Landscape(HomeScene scene)
     {
-        var width = banner ? 800 : 160;
+        const int width = 160;
         var backdrop = new Grid { IsHitTestVisible = false, Background = Wash(SceneColor(scene.Sky), SceneColor(scene.Horizon)) };
         var sky = new Canvas { Width = width, Height = 100 };
-        var sun = new Ellipse { Width = banner ? 34 : 14, Height = banner ? 34 : 14, VerticalAlignment = VerticalAlignment.Top,
+        var sun = new Ellipse { Width = 14, Height = 14, VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Left, Fill = new SolidColorBrush(Microsoft.UI.Colors.White), Opacity = .84 };
-        backdrop.SizeChanged += (_, args) => sun.Margin = new Thickness(args.NewSize.Width * (banner ? .50 : scene.Sun) - sun.Width / 2, args.NewSize.Height * .18, 0, 0);
+        backdrop.SizeChanged += (_, args) => sun.Margin = new Thickness(args.NewSize.Width * scene.Sun - sun.Width / 2, args.NewSize.Height * .18, 0, 0);
         backdrop.Children.Add(sun);
         for (int i = 0; i < 4; i++)
         {
@@ -54,7 +55,6 @@ public sealed partial class NativeSettingsWindow
                 Fill = Wash(SceneColor(i < 2 ? scene.Ridge : scene.Foreground), SceneColor(i < 2 ? scene.Horizon : scene.Foreground)) });
         }
         backdrop.Children.Add(new Viewbox { Child = sky, Stretch = Stretch.Fill });
-        if (banner) backdrop.Children.Add(new Rectangle { Fill = Wash(SceneColor(scene.Foreground, 245), SceneColor(scene.Foreground, 8), true) });
         return backdrop;
     }
 
@@ -63,8 +63,17 @@ public sealed partial class NativeSettingsWindow
 
     private Grid HomeBanner()
     {
-        var banner = new Grid { CornerRadius = new CornerRadius(8), MinHeight = 186, Margin = new Thickness(0, 2, 0, 2) };
-        var art = new Border { IsHitTestVisible = false };
+        var banner = new Grid { CornerRadius = new CornerRadius(8), MinHeight = 191, Margin = new Thickness(0, 2, 0, 2) };
+        var art = new Border
+        {
+            IsHitTestVisible = false,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Black),
+            Child = new Border { Background = new ImageBrush
+            {
+                ImageSource = new BitmapImage(new Uri("ms-appx:///Assets/home-banner.png")),
+                Stretch = Stretch.Uniform, AlignmentX = AlignmentX.Center, AlignmentY = AlignmentY.Center
+            } }
+        };
         banner.Children.Add(art);
         var layout = new Grid { Margin = new Thickness(26, 22, 26, 22), RowSpacing = 16, ColumnSpacing = 16, VerticalAlignment = VerticalAlignment.Center };
         layout.ColumnDefinitions.Add(new()); layout.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -107,19 +116,13 @@ public sealed partial class NativeSettingsWindow
             layout.ColumnSpacing = compact ? 0 : 16;
             layout.RowSpacing = compact ? 16 : 0;
         };
-        HomeScene? active = null;
         _bindings.Add(s =>
         {
             var scene = ChosenScene(s.EffectiveAccent) ?? Scenes[0];
-            if (scene != active)
-            {
-                active = scene;
-                art.Child = Landscape(scene, true);
-            }
             var contrast = HighContrast;
             art.Visibility = contrast ? Visibility.Collapsed : Visibility.Visible;
             if (contrast) schedule.ClearValue(Control.BackgroundProperty);
-            else schedule.Background = new SolidColorBrush(SceneColor(scene.Foreground, 235));
+            else schedule.Background = new SolidColorBrush(SceneColor(scene.Foreground, 84));
             foreach (var text in new[] { brand, date, greeting })
                 if (contrast) text.ClearValue(TextBlock.ForegroundProperty); else text.Foreground = ink;
             _refreshHomeCourse?.Invoke();
@@ -158,7 +161,7 @@ public sealed partial class NativeSettingsWindow
             var scene = Scenes[i];
             var accent = new SolidColorBrush(scene.Accent == 0 ? _motion.GetColorValue(UIColorType.Accent) : SceneColor(scene.Accent));
             var preview = new Grid { CornerRadius = new CornerRadius(5), Height = 84 };
-            preview.Children.Add(Landscape(scene, false));
+            preview.Children.Add(Landscape(scene));
             var miniature = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 9) };
             foreach (var width in new[] { 13, 28, 16 })
