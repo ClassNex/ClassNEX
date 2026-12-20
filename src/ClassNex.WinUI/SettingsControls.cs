@@ -145,26 +145,37 @@ public sealed partial class NativeSettingsWindow
 
     private ToggleSwitch Switch(string id, string title, Func<AppSettings, bool> get, Action<AppSettings, bool> set, string detail = "")
     {
-        var toggle = Target(id, title, new ToggleSwitch());
-        _bindings.Add(s => { var value = get(s); if (toggle.IsOn != value) toggle.IsOn = value; });
-        toggle.Toggled += (_, _) => { if (!_refreshing && get(_bridge.ReadSettings()) != toggle.IsOn) Edit(s => set(s, toggle.IsOn)); };
+        var toggle = BoundSwitch(id, title, get, set);
         Row(title, detail, toggle);
         return toggle;
     }
 
+    private ToggleSwitch BoundSwitch(string id, string title, Func<AppSettings, bool> get, Action<AppSettings, bool> set)
+    {
+        var toggle = Target(id, title, new ToggleSwitch());
+        _bindings.Add(s => { var value = get(s); if (toggle.IsOn != value) toggle.IsOn = value; });
+        toggle.Toggled += (_, _) => { if (!_refreshing && get(_bridge.ReadSettings()) != toggle.IsOn) Edit(s => set(s, toggle.IsOn)); };
+        return toggle;
+    }
+
     private void Choice(string id, string title, string[] options, Func<AppSettings, int> get, Action<AppSettings, int> set, string detail = "")
+        => Row(title, detail, BoundChoice(id, title, options, get, set));
+
+    private ComboBox BoundChoice(string id, string title, string[] options, Func<AppSettings, int> get, Action<AppSettings, int> set)
     {
         var combo = Target(id, title, new ComboBox { ItemsSource = options, MinWidth = 154 });
         _bindings.Add(s => { var i = Math.Clamp(get(s), 0, options.Length - 1); if (combo.SelectedIndex != i) combo.SelectedIndex = i; });
         combo.SelectionChanged += (_, _) => { if (!_refreshing && combo.SelectedIndex is var i && i >= 0 && get(_bridge.ReadSettings()) != i) Edit(s => set(s, i)); };
-        Row(title, detail, combo);
+        return combo;
     }
 
-    private void ThemeChoice(string id, string title)
+    private ComboBox ThemeSelector(string id, string title)
     {
         string[] modes = ["system", "light", "dark"];
-        Choice(id, title, ["跟随系统", "浅色", "深色"], s => Array.IndexOf(modes, s.ThemeMode), (s, i) => s.ThemeMode = modes[i]);
+        return BoundChoice(id, title, ["跟随系统", "浅色", "深色"], s => Array.IndexOf(modes, s.ThemeMode), (s, i) => s.ThemeMode = modes[i]);
     }
+
+    private void ThemeChoice(string id, string title) => Row(title, "", ThemeSelector(id, title));
 
     private void Scale(string id, string title, double min, double max, double step, Func<AppSettings, double> get,
         Action<AppSettings, double> set, Func<double, string> format, string detail = "")

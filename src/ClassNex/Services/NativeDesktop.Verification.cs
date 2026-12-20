@@ -107,6 +107,8 @@ internal sealed partial class NativeDesktop
                 await Check("one-home-on-first-open", () => renderError is null && peakHomes == 1 && !Frame.CanGoBack && Settings.CurrentPageKey == "home");
             }
             finally { await Ui(() => { CompositionTarget.Rendering -= SampleHome; return true; }); }
+            await Check("anonymous-home-greeting", () => Need<TextBlock>(Page, "HomeGreeting").Text is ("早上好" or "上午好" or "中午好" or "下午好" or "晚上好" or "夜深了") &&
+                Shown(Need<Button>(Page, "HomeLogin")) && !Shown(Need<Button>(Page, "HomeManageAccount")));
             await Snapshot("native-home.png", () => Settings.Content, true);
             await Check("native-navigation-theme", () => Frame.ContentTransitions.Count == 1 && Frame.ContentTransitions[0] is NavigationThemeTransition &&
                 Id(Navigation) == "SettingsNavigation" && Id(Frame) == "SettingsFrame");
@@ -140,34 +142,49 @@ internal sealed partial class NativeDesktop
         {
             (string Card, string Route, string Title, string Parent)[] cards =
             [
-                ("widgets", "widget-layout", "组件布局", "widgets"), ("notification", "reminder-rules", "上下课提醒", "notification")
+                ("widgets", "widget-layout", "组件布局", "widgets"), ("notification", "reminder-rules", "上下课提醒", "notification"),
+                ("plugins", "plugins", "插件市场", "plugins")
             ];
             await Act("open-feature-card-home", () => Settings.NavigateTo("home"));
-            await Check("four-default-feature-cards", () => AtPage("home", "主页", "home") && Find<Grid>(Page, "HomeCards") is { } grid &&
-                Tree(grid).OfType<Button>().Count(b => Id(b)?.StartsWith("Feature_", StringComparison.Ordinal) == true) == cards.Length + 2 &&
+            await Check("home-default-shortcuts", () => AtPage("home", "主页", "home") && Find<Grid>(Page, "HomeCards") is { } grid &&
+                Tree(grid).OfType<Button>().Count(b => Id(b)?.StartsWith("Feature_", StringComparison.Ordinal) == true) == cards.Length + 3 &&
+                Find<Button>(grid, "Feature_editor") is { IsEnabled: true } editor && Shown(editor) &&
                 Find<Button>(grid, "Feature_profile") is { IsEnabled: true } profile && Shown(profile) &&
                 Find<Button>(grid, "Feature_swap") is { IsEnabled: true } swap && Shown(swap) &&
                 cards.All(c => Find<Button>(grid, "Feature_" + c.Card) is { IsEnabled: true } b && Shown(b)), 4000);
             var homeDepth = await Ui(() => Frame.BackStackDepth);
-            var original = await Ui(() => (Need<ToggleSwitch>(Page, "HomeReminders").IsOn, Need<ComboBox>(Page, "HomeTheme").SelectedIndex));
+            await Act("select-home-accent", () => new ButtonAutomationPeer(Need<Button>(Page, "HomeAccent2")).Invoke());
+            await Check("home-accent-saved", () => SettingsService.Load().EffectiveAccent == "#DC753A" && AutomationProperties.GetItemStatus(Need<Button>(Page, "HomeAccent2")) == "已选择");
+            await Act("reset-home-accent", () => new ButtonAutomationPeer(Need<Button>(Page, "HomeAccent0")).Invoke());
+            await Check("home-accent-reset", () => SettingsService.Load().EffectiveAccent is null && AutomationProperties.GetItemStatus(Need<Button>(Page, "HomeAccent0")) == "已选择");
+            var original = await Ui(() => (Need<ToggleSwitch>(Page, "HomeReminders").IsOn, Need<ComboBox>(Page, "HomeTheme").SelectedIndex,
+                Visible: Need<ToggleSwitch>(Page, "HomeVisible").IsOn));
             var newTheme = original.SelectedIndex == 2 ? 1 : 2;
             try
             {
                 await Act("change-classroom-preferences-in-place", () =>
                 {
                     new ToggleSwitchAutomationPeer(Need<ToggleSwitch>(Page, "HomeReminders")).Toggle();
+                    new ToggleSwitchAutomationPeer(Need<ToggleSwitch>(Page, "HomeVisible")).Toggle();
                     Need<ComboBox>(Page, "HomeTheme").SelectedIndex = newTheme;
                 });
                 await Check("home-preferences-apply-without-navigation", () =>
                 {
                     var saved = SettingsService.Load();
                     return AtPage("home", "主页", "home") && Frame.BackStackDepth == homeDepth && SwitchShows("HomeReminders", !original.IsOn) &&
+                        SwitchShows("HomeVisible", !original.Visible) && saved.IsMainWindowVisible == !original.Visible &&
                         saved.AllowNotification == !original.IsOn && saved.ThemeMode == (newTheme == 2 ? "dark" : "light");
                 }, 4000);
             }
             finally
             {
-                await Ui(() => { Need<ToggleSwitch>(Page, "HomeReminders").IsOn = original.IsOn; Need<ComboBox>(Page, "HomeTheme").SelectedIndex = original.SelectedIndex; return true; });
+                await Ui(() =>
+                {
+                    Need<ToggleSwitch>(Page, "HomeVisible").IsOn = original.Visible;
+                    Need<ToggleSwitch>(Page, "HomeReminders").IsOn = original.IsOn;
+                    Need<ComboBox>(Page, "HomeTheme").SelectedIndex = original.SelectedIndex;
+                    return true;
+                });
             }
             foreach (var (card, route, title, parent) in cards)
             {
@@ -449,7 +466,13 @@ internal sealed partial class NativeDesktop
                 current.AccountEndpoint == local.AccountEndpoint && current.AccountClientId == local.AccountClientId && current.UserName == local.UserName && current.Email == local.Email &&
                 ReferenceEquals(local.CentralManagement, current.CentralManagement) && session is { IsLoggedIn: true } && ReferenceEquals(session, AccountService.Current) &&
                 JsonSerializer.Deserialize<AccountProfile>(File.ReadAllText(AccountFile)) is { DisplayName: AccountName, AccessToken.Length: 0 });
-            await Act("open-account", () => Settings.NavigateTo("account"));
+            await Act("signed-in-home", () => Settings.NavigateTo("home"));
+            await Check("signed-in-home-greeting", () => Find<TextBlock>(Page, "HomeGreeting") is { } greeting && Shown(greeting) &&
+                greeting.Text.EndsWith("，" + AccountName, StringComparison.Ordinal) && Find<Button>(Page, "HomeLogin") is { } login &&
+                !Shown(login) && Find<Button>(Page, "HomeManageAccount") is { } manage && Shown(manage), 4000);
+            await Task.Delay(350).ConfigureAwait(false);
+            await Snapshot("native-home-account.png", () => Settings.Content, true);
+            await Act("open-account", () => new ButtonAutomationPeer(Need<Button>(Page, "HomeManageAccount")).Invoke());
             await Check("native-account-shows-same-user", () => Find<TextBlock>(Page, "AccountName") is { Text: AccountName } &&
                 Find<TextBlock>(Page, "AccountEmail")?.Text == account.Email && Find<Button>(Page, "AccountAction")?.Content as string == "退出登录", 3000);
         }

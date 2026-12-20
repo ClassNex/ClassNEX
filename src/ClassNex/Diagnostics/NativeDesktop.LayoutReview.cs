@@ -101,22 +101,26 @@ internal sealed partial class NativeDesktop
         void ReviewHomeShortcuts(ScrollViewer page, int width)
         {
             var tiles = Element<Grid>(page, "HomeCards");
-            var cards = tiles.Children.OfType<Button>().ToArray();
-            var cols = tiles.ActualWidth >= 608 ? 2 : 1;
-            check(cards.Length == 4 && tiles.ColumnDefinitions.Count == cols && Shown(Element<ToggleSwitch>(page, "HomeReminders")) &&
-                Shown(Element<ComboBox>(page, "HomeTheme")), $"Home: four classroom actions and two editable preferences, {cols} columns ({width} DIP)");
-            for (var i = 0; i < cards.Length; i++)
+            var left = (StackPanel)tiles.Children[0]; var right = (StackPanel)tiles.Children[1];
+            var a = Box(left, tiles); var b = Box(right, tiles);
+            var wide = tiles.ActualWidth >= 660;
+            check(tiles.ColumnDefinitions.Count == (wide ? 2 : 1) && Math.Abs(a.Width - b.Width) < 2 &&
+                (wide ? Math.Abs(a.Top - b.Top) < 1 && Math.Abs(b.Left - a.Right - 12) < 2 : Math.Abs(b.Top - a.Bottom - 12) < 2) &&
+                left.Children.Count == 2 && right.Children.Count == 2, $"Home: independently stacked, evenly spaced sections ({width} DIP)");
+            foreach (var name in new[] { "notification", "widgets", "plugins", "profile", "editor", "swap" })
             {
-                var bounds = Box(cards[i], tiles);
-                var aligned = bounds.Height >= 67 && Grid.GetRow(cards[i]) == i / cols && Grid.GetColumn(cards[i]) == i % cols;
-                if (i % cols > 0)
-                {
-                    var previous = Box(cards[i - 1], tiles);
-                    aligned &= Math.Abs(bounds.Top - previous.Top) <= 1 && Math.Abs(bounds.Bottom - previous.Bottom) <= 1 && Math.Abs(bounds.Left - previous.Right - 8) <= 1.1;
-                }
-                if (i >= cols) aligned &= Math.Abs(bounds.Top - Box(cards[i - cols], tiles).Bottom - tiles.RowSpacing) <= 1.1;
-                check(aligned, $"{AutomationProperties.GetAutomationId(cards[i])}: aligned row, matching keyboard and reading order ({width} DIP)");
+                var button = Element<Button>(left, "Feature_" + name);
+                var bounds = Box(button, left);
+                check(Shown(button) && button.IsTabStop && bounds.Height >= 61 && Math.Abs(bounds.Width - a.Width) < 4,
+                    $"Home: {name} full-width keyboard entry ({width} DIP)");
             }
+            check(Shown(Element<ToggleSwitch>(left, "HomeReminders")) && Shown(Element<ToggleSwitch>(left, "HomeVisible")) &&
+                Shown(Element<ComboBox>(right, "HomeTheme")) && Shown(Element<Button>(right, "HomeAppearance")) &&
+                Enumerable.Range(0, 6).All(i => Shown(Element<Button>(right, "HomeAccent" + i))), $"Home: switches, gallery and theme selector ({width} DIP)");
+            var hello = Box(Element<TextBlock>(page, "HomeGreeting"), page);
+            var schedule = Box(Element<Button>(page, "HomeSchedule"), page);
+            check((hello.Right <= schedule.Left || hello.Bottom <= schedule.Top) && schedule.Right <= page.ActualWidth,
+                $"Home: greeting and current schedule do not overlap ({width} DIP)");
         }
         void ReviewTrailingEdges(ScrollViewer page, int width, params string[] ids)
         {
