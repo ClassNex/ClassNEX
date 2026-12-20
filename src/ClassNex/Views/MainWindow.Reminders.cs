@@ -127,7 +127,15 @@ public partial class MainWindow
         StopClassroomReturn();
         StopOverlayProgress();
         _overlayExiting = _hasCoursePage = false;
-        CardContent.Classes.Set("reminder-fade", DesktopMotion.IsEnabled);
+        var replacesSplash = SkeletonHost.IsVisible;
+        CardContent.Classes.Set("reminder-fade", DesktopMotion.IsEnabled && !replacesSplash);
+        CardContent.Opacity = replacesSplash ? 0 : 1;
+        if (replacesSplash)
+        {
+            // Measure the live widgets, not the narrower startup banner, before sizing the mask.
+            HideSkeleton();
+            CardContent.UpdateLayout();
+        }
         SetStaticSlides(!DesktopMotion.IsEnabled || AppServices.Settings.MotionLevel == 1);
         MaskTitleViewport.Offset = NotificationBodyViewport.Offset = default;
         ClearMaskAnimationClasses();
@@ -136,7 +144,6 @@ public partial class MainWindow
         CountdownProgressValue = 1.0;
         ResetPage(NotificationMask, true);
         _showingNotification = true;
-        CardContent.Opacity = 1;
         NotificationMaskText.Text = text;
         NotificationMaskLeftIcon.FontFamily = IconFont(leftGlyph);
         NotificationMaskRightIcon.FontFamily = IconFont(rightGlyph);

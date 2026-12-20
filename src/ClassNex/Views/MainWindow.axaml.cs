@@ -105,6 +105,9 @@ public partial class MainWindow : Window
             if (args.NewSize.Width <= 0) return;
             _normalWidth = args.NewSize.Width + IslandContentMargin * 2;
             if (_returnSizing) SetClassroomReturnSize(DesktopMotion.IsEnabled);
+            else if (_showingNotification && !_overlayExiting && !NotificationOverlay.IsVisible &&
+                     _normalWidth > NotificationDetailLayout.Width)
+                ArrangeNotification();
             else if (!_nexPanelActive && !_showingNotification)
             {
                 SetIslandWidth(_normalWidth);
