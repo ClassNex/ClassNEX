@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <ClassNexDesktopVersion Condition="'$(ClassNexDesktopVersion)' == ''">26w51a</ClassNexDesktopVersion>
+    <ClassNexDesktopVersion Condition="'$(ClassNexDesktopVersion)' == ''">26w51b</ClassNexDesktopVersion>
     <InformationalVersion>$(ClassNexDesktopVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
