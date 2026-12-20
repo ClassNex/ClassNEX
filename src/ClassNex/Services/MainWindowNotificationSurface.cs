@@ -11,6 +11,7 @@ public sealed class MainWindowNotificationSurface : INotificationSurface
     private readonly TopmostEffectWindow _effectWindow;
     private readonly MainWindow _window;
     private readonly ReminderSound? _sound;
+    private int _presentation;
 
     public MainWindowNotificationSurface(MainWindow window, TopmostEffectWindow effectWindow) : this(window, effectWindow, null) { }
 
@@ -25,12 +26,21 @@ public sealed class MainWindowNotificationSurface : INotificationSurface
 
     public bool IsAvailable => _window.CanPresentReminder;
 
+    private void PostForCurrent(Action show)
+    {
+        var presentation = Volatile.Read(ref _presentation);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (presentation == Volatile.Read(ref _presentation)) show();
+        });
+    }
+
     public void ShowMask(string text, string leftGlyph, string rightGlyph, bool playEffect) =>
         ShowMask(text, leftGlyph, rightGlyph, playEffect, TimeSpan.Zero);
 
     public void ShowMask(string text, string leftGlyph, string rightGlyph, bool playEffect, TimeSpan lifetime)
     {
-        Dispatcher.UIThread.Post(() =>
+        PostForCurrent(() =>
         {
             var mainWindow = Window;
             if (mainWindow is null)
@@ -57,7 +67,7 @@ public sealed class MainWindowNotificationSurface : INotificationSurface
         bool verticalPageTurn,
         TimeSpan trackDuration)
     {
-        Dispatcher.UIThread.Post(() => Window?.ShowNotificationOverlay(
+        PostForCurrent(() => Window?.ShowNotificationOverlay(
             left,
             subject,
             teacher,
@@ -73,7 +83,7 @@ public sealed class MainWindowNotificationSurface : INotificationSurface
         ShowOverlay(new(left, subject, teacher, time, prefix, message, verticalPageTurn), null, trackDuration, progress);
 
     public void ShowOverlay(NotificationOverlay detail, int? seconds, TimeSpan trackDuration, INotificationOverlayProgress progress) =>
-        Dispatcher.UIThread.Post(() =>
+        PostForCurrent(() =>
         {
             if (Window is not { } window) return;
 #if DEBUG
@@ -82,15 +92,21 @@ public sealed class MainWindowNotificationSurface : INotificationSurface
             window.ShowNotificationOverlay(detail, seconds, progress);
         });
 
-    public void UpdateCountdown(int seconds) => Dispatcher.UIThread.Post(() => Window?.UpdateNotificationOverlayCountdown(seconds));
+    public void UpdateCountdown(int seconds) => PostForCurrent(() => Window?.UpdateNotificationOverlayCountdown(seconds));
 
     public void Hide()
     {
-        Dispatcher.UIThread.Post(() => { _sound?.Stop(); _window.HideNotificationMask(); });
+        Interlocked.Increment(ref _presentation);
+        Dispatcher.UIThread.Post(() =>
+        {
+            _sound?.Stop();
+            if (_effectWindow.ViewModel.EffectControls.Count > 0) _effectWindow.ViewModel.EffectControls.Clear();
+            _window.HideNotificationMask();
+        });
     }
 
     public void UpdateCountdown(string text)
     {
-        Dispatcher.UIThread.Post(() => Window?.UpdateNotificationOverlayCountdown(text));
+        PostForCurrent(() => Window?.UpdateNotificationOverlayCountdown(text));
     }
 }

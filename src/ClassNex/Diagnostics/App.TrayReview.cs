@@ -141,7 +141,7 @@ public partial class App
             await Close(); Send(0x401);
             await Wait(() => buttons[0].IsKeyboardFocusWithin, "Keyboard activation did not focus the first real command");
             KeyFromFocus(Key.Down);
-            Check(opens == 4 && buttons[1].IsKeyboardFocusWithin, "Keyboard activation opens the menu once and Down selects the next command");
+            Check(opens == 4 && buttons.Where(b => b.IsVisible).ElementAt(1).IsKeyboardFocusWithin, "Keyboard activation opens the menu once and Down selects the next visible command");
             KeyFromFocus(Key.Escape); await Wait(() => !menu.IsVisible, "Escape did not dismiss the keyboard menu");
             Send(0x7b, true);
             await Wait(() => buttons[0].IsKeyboardFocusWithin && menu.IsVisible, "Keyboard context invocation did not focus the menu");

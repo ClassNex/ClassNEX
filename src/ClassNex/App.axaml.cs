@@ -759,6 +759,10 @@ public partial class App : Application
         ] :
         [
             new Views.TrayMenuWindow.Item("\uE0BA", "显示 / 隐藏主界面", ToggleMainWindow),
+            new Views.TrayMenuWindow.Item("\uE1F0", "清除通知", () => _runtime?.Notifications.CancelAll())
+            {
+                VisibleWhen = () => _runtime?.Notifications.HasNotifications == true
+            },
             Views.TrayMenuWindow.Separator,
             new Views.TrayMenuWindow.Item("\uE1F9", "编辑档案…", () => OpenProfileEditor(0)),
             new Views.TrayMenuWindow.Item("\uE19E", "加载课表…", () => _ = LoadTimetableFromMenuAsync()),

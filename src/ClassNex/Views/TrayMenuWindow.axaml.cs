@@ -68,6 +68,8 @@ public partial class TrayMenuWindow : Window
 
     internal void OpenAt(PixelRect? anchor, bool keyboard)
     {
+        foreach (var button in ItemsPanel.Children.OfType<Button>())
+            if (button.Tag is Item { VisibleWhen: { } visible }) button.IsVisible = visible();
         if (IsVisible && !_closing)
         {
             if (keyboard) ItemsPanel.Children.OfType<Button>().FirstOrDefault()?.Focus(NavigationMethod.Directional);
@@ -118,7 +120,7 @@ public partial class TrayMenuWindow : Window
     {
         if (e.Key == Key.Escape) { e.Handled = true; CloseAnimated(true); return; }
         if (e.Key is not (Key.Up or Key.Down or Key.Home or Key.End)) return;
-        var items = ItemsPanel.Children.OfType<Button>().ToArray();
+        var items = ItemsPanel.Children.OfType<Button>().Where(b => b.IsVisible && b.IsEnabled).ToArray();
         if (items.Length == 0) return;
         var current = Array.FindIndex(items, b => b.IsKeyboardFocusWithin);
         var next = e.Key switch { Key.Home => 0, Key.End => items.Length - 1,
@@ -156,7 +158,10 @@ public partial class TrayMenuWindow : Window
     }
 
     
-    public sealed record Item(string Glyph, string Header, Action Action, string? IconFont = null);
+    public sealed record Item(string Glyph, string Header, Action Action, string? IconFont = null)
+    {
+        public Func<bool>? VisibleWhen { get; init; }
+    }
 
     
     public static Item Separator { get; } = new("", "-", () => { });
@@ -202,6 +207,8 @@ public partial class TrayMenuWindow : Window
 
             var button = new Button
             {
+                Tag = item,
+                IsVisible = item.VisibleWhen?.Invoke() ?? true,
                 Content = row,
                 Padding = new Avalonia.Thickness(12, 7),
                 HorizontalAlignment = HorizontalAlignment.Stretch,

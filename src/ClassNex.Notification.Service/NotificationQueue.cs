@@ -6,6 +6,7 @@ internal sealed class NotificationQueue
 {
     private const int Capacity = 64;
     private readonly List<NotificationRequest> _pending = [];
+    public bool HasPending => _pending.Count > 0;
 
     public bool Add(NotificationRequest request, DateTimeOffset now)
     {

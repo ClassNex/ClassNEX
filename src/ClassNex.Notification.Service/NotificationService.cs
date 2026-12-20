@@ -38,6 +38,11 @@ public sealed class NotificationService : INotificationService, INotificationPub
 
     public event Action<string, Exception>? Failed;
 
+    public bool HasNotifications
+    {
+        get { lock (_gate) return _active != null || _queue.HasPending; }
+    }
+
     public void Start()
     {
         lock (_gate)
@@ -117,6 +122,18 @@ public sealed class NotificationService : INotificationService, INotificationPub
         _seen[request.Id] = request.ExpiresAt;
         if (_active is not null && (ReferenceEquals(_active, _preview) || _active.Priority < request.Priority)) Finish();
         return true;
+    }
+
+    /// <summary>结束当前展示并撤销待播请求，保留课表调度和已触发事件的去重记录。</summary>
+    public void CancelAll()
+    {
+        lock (_gate)
+        {
+            if (!_running || (_active == null && !_queue.HasPending)) return;
+            _queue.Clear();
+            Finish();
+            ArmTimer(_clock.GetLocalNow());
+        }
     }
 
     public bool Cancel(string id)
